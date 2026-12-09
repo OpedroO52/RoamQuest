@@ -7,6 +7,7 @@
 
 import Foundation
 import CoreLocation
+import MapKit
 import Observation
 
 // MARK: - Test Location Preset
@@ -95,7 +96,6 @@ struct TestLocationPreset: Identifiable, Hashable {
 @Observable
 final class LocationManager: NSObject, CLLocationManagerDelegate {
     private let locationManager = CLLocationManager()
-    private let geocoder = CLGeocoder()
     
     // Default coordinate in Lisbon
     static let defaultLisbonCoordinate = CLLocationCoordinate2D(latitude: 38.7077, longitude: -9.1365)
@@ -211,21 +211,18 @@ final class LocationManager: NSObject, CLLocationManagerDelegate {
             return
         }
         
-        let loc = CLLocation(latitude: coordinate.latitude, longitude: coordinate.longitude)
-        geocoder.reverseGeocodeLocation(loc) { [weak self] placemarks, _ in
+        let location = CLLocation(latitude: coordinate.latitude, longitude: coordinate.longitude)
+        guard let request = MKReverseGeocodingRequest(location: location) else {
+            currentCityName = fallbackSubtitle
+            return
+        }
+
+        request.getMapItems { [weak self] mapItems, _ in
             guard let self = self else { return }
-            if let p = placemarks?.first {
-                let city = p.locality ?? p.subAdministrativeArea ?? p.administrativeArea ?? ""
-                let country = p.country ?? ""
-                if !city.isEmpty && !country.isEmpty {
-                    self.currentCityName = "\(city), \(country)"
-                } else if !city.isEmpty {
-                    self.currentCityName = city
-                } else if !country.isEmpty {
-                    self.currentCityName = country
-                } else if !fallbackSubtitle.isEmpty {
-                    self.currentCityName = fallbackSubtitle
-                }
+            if let address = mapItems?.first?.addressRepresentations,
+               let city = address.cityWithContext ?? address.cityName,
+               !city.isEmpty {
+                self.currentCityName = city
             } else if !fallbackSubtitle.isEmpty {
                 self.currentCityName = fallbackSubtitle
             }

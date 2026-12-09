@@ -13,6 +13,10 @@ struct QuestCompletionView: View {
     var onDismiss: () -> Void
     
     @State private var appearAnimation: Bool = false
+
+    private var submittedPhotoCount: Int {
+        quest.steps.filter { $0.photoEvidenceURL != nil }.count
+    }
     
     var body: some View {
         ZStack {
@@ -82,7 +86,7 @@ struct QuestCompletionView: View {
                             Text("XP EARNED")
                                 .font(.system(size: 10, weight: .bold))
                                 .foregroundStyle(.secondary)
-                            Text("+\(quest.rewardXP)")
+                            Text("+\(quest.rewardXP + quest.completedBonusXP)")
                                 .font(.title)
                                 .fontWeight(.black)
                                 .foregroundStyle(.orange)
@@ -104,6 +108,16 @@ struct QuestCompletionView: View {
                     }
                     
                     Divider()
+
+                    Label(
+                        submittedPhotoCount == 0
+                            ? "No photo evidence added"
+                            : "\(submittedPhotoCount) checkpoint photo\(submittedPhotoCount == 1 ? "" : "s") shared",
+                        systemImage: submittedPhotoCount == 0 ? "camera" : "camera.fill"
+                    )
+                    .font(.caption)
+                    .foregroundStyle(submittedPhotoCount == 0 ? Color.secondary : Color.purple)
+                    .frame(maxWidth: .infinity, alignment: .leading)
                     
                     // Badge Unlocked
                     HStack(spacing: 12) {
@@ -153,6 +167,18 @@ struct QuestCompletionView: View {
                         .clipShape(RoundedRectangle(cornerRadius: 16))
                     }
                     
+                    ShareLink(
+                        item: "I completed \(quest.title) on RoamQuest and earned \(quest.rewardXP + quest.completedBonusXP) XP!",
+                        subject: Text("RoamQuest achievement"),
+                        message: Text("A new city quest has been completed.")
+                    ) {
+                        Label("Share achievement", systemImage: "square.and.arrow.up")
+                            .font(.subheadline)
+                            .fontWeight(.semibold)
+                            .foregroundStyle(.orange)
+                            .padding(.vertical, 4)
+                    }
+
                     Button {
                         onDismiss()
                         appState.selectedTab = .quests

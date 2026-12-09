@@ -7,18 +7,48 @@
 
 import SwiftUI
 
+private enum QuestDurationFilter: String, CaseIterable, Identifiable {
+    case any = "Any length"
+    case quick = "Under 30 min"
+    case standard = "30–60 min"
+    case extended = "Over 60 min"
+
+    var id: Self { self }
+
+    func includes(_ minutes: Int) -> Bool {
+        switch self {
+        case .any: true
+        case .quick: minutes < 30
+        case .standard: (30...60).contains(minutes)
+        case .extended: minutes > 60
+        }
+    }
+}
+
 struct QuestsView: View {
     @Bindable var appState: AppState
     @State private var searchText: String = ""
     @State private var selectedCategory: QuestCategory = .all
+    @State private var selectedDifficulty: QuestDifficulty?
+    @State private var selectedDuration: QuestDurationFilter = .any
     
     // Filtered recommended quests
     private var recommendedQuests: [Quest] {
-        appState.allQuests.filter { quest in
-            quest.isRecommended &&
-            (selectedCategory == .all || quest.category == selectedCategory) &&
-            (searchText.isEmpty || quest.title.localizedCaseInsensitiveContains(searchText) || quest.tagline.localizedCaseInsensitiveContains(searchText))
-        }
+        appState.allQuests.filter { $0.isRecommended && matchesActiveFilters($0) }
+    }
+
+    private var questOfTheDay: Quest? {
+        let availableQuests = appState.allQuests.filter { !$0.isCompleted }
+        guard !availableQuests.isEmpty else { return nil }
+        let day = Calendar.current.ordinality(of: .day, in: .year, for: .now) ?? 0
+        return availableQuests[day % availableQuests.count]
+    }
+
+    private func matchesActiveFilters(_ quest: Quest) -> Bool {
+        (selectedCategory == .all || quest.category == selectedCategory) &&
+        (selectedDifficulty == nil || quest.difficulty == selectedDifficulty) &&
+        selectedDuration.includes(quest.estimatedMinutes) &&
+        (searchText.isEmpty || quest.title.localizedCaseInsensitiveContains(searchText) || quest.tagline.localizedCaseInsensitiveContains(searchText))
     }
     
     // Quests dynamically sorted by live distance from user (closer to farther)
@@ -26,10 +56,7 @@ struct QuestsView: View {
         _ = appState.locationManager.locationRevision
         
         return appState.allQuests
-            .filter { quest in
-                (selectedCategory == .all || quest.category == selectedCategory) &&
-                (searchText.isEmpty || quest.title.localizedCaseInsensitiveContains(searchText) || quest.tagline.localizedCaseInsensitiveContains(searchText))
-            }
+            .filter(matchesActiveFilters)
             .sorted { appState.liveDistanceMeters(to: $0) < appState.liveDistanceMeters(to: $1) }
     }
     
@@ -85,70 +112,6 @@ struct QuestsView: View {
                     .padding(.horizontal)
                     .padding(.top, 4)
                     
-                    // AI Nearby Quest Generator Banner
-                    VStack(alignment: .leading, spacing: 12) {
-                        HStack(alignment: .top) {
-                            VStack(alignment: .leading, spacing: 4) {
-                                HStack(spacing: 6) {
-                                    Image(systemName: "sparkles")
-                                        .foregroundStyle(.yellow)
-                                    Text("AI TRAVEL COMPANION")
-                                        .font(.system(size: 10, weight: .black))
-                                        .foregroundStyle(.yellow)
-                                }
-                                
-                                Text("Discover Quests Around You")
-                                    .font(.headline)
-                                    .fontWeight(.bold)
-                                    .foregroundStyle(.white)
-                                
-                                Text("Tap to analyze landmarks around \(appState.locationManager.currentLocationName) and synthesize tailored exploration quests.")
-                                    .font(.caption)
-                                    .foregroundStyle(.white.opacity(0.85))
-                                    .lineLimit(2)
-                            }
-                            
-                            Spacer()
-                        }
-                        
-                        Button {
-                            Task {
-                                await appState.generateNearbyQuestsWithAI(category: selectedCategory)
-                            }
-                        } label: {
-                            HStack(spacing: 8) {
-                                if appState.isGeneratingQuests {
-                                    ProgressView()
-                                        .tint(.purple)
-                                        .scaleEffect(0.8)
-                                    Text("Synthesizing Quests with AI...")
-                                        .fontWeight(.bold)
-                                } else {
-                                    Image(systemName: "sparkle.magnifyingglass")
-                                    Text("Generate Nearby Quests with AI")
-                                        .fontWeight(.bold)
-                                }
-                            }
-                            .font(.subheadline)
-                            .foregroundStyle(Color.indigo)
-                            .frame(maxWidth: .infinity)
-                            .padding(.vertical, 10)
-                            .background(Color.white, in: RoundedRectangle(cornerRadius: 12))
-                        }
-                        .disabled(appState.isGeneratingQuests)
-                    }
-                    .padding(16)
-                    .background(
-                        LinearGradient(
-                            colors: [Color.indigo, Color.purple, Color.orange.opacity(0.8)],
-                            startPoint: .topLeading,
-                            endPoint: .bottomTrailing
-                        )
-                    )
-                    .clipShape(RoundedRectangle(cornerRadius: 18))
-                    .shadow(color: Color.indigo.opacity(0.3), radius: 8, x: 0, y: 4)
-                    .padding(.horizontal)
-                    
                     // Search Bar
                     HStack {
                         Image(systemName: "magnifyingglass")
@@ -163,6 +126,55 @@ struct QuestsView: View {
                                     .foregroundStyle(.secondary)
                             }
                         }
+
+                        Menu {
+                            Section("Difficulty") {
+                                Button("Any difficulty") { selectedDifficulty = nil }
+                                ForEach(QuestDifficulty.allCases, id: \.rawValue) { difficulty in
+                                    Button(difficulty.rawValue) { selectedDifficulty = difficulty }
+                                }
+                            }
+
+                            Section("Duration") {
+                                ForEach(QuestDurationFilter.allCases) { duration in
+                                    Button(duration.rawValue) { selectedDuration = duration }
+                                }
+                            }
+
+                            if selectedDifficulty != nil || selectedDuration != .any {
+                                Button("Clear filters", role: .destructive) {
+                                    selectedDifficulty = nil
+                                    selectedDuration = .any
+                                }
+                            }
+                        } label: {
+                            Image(systemName: selectedDifficulty == nil && selectedDuration == .any ? "line.3.horizontal.decrease.circle" : "line.3.horizontal.decrease.circle.fill")
+                                .font(.title3)
+                                .foregroundStyle(.orange)
+                        }
+                        .accessibilityLabel("Filter quests")
+
+                        Button {
+                            Task {
+                                await appState.generateNearbyQuestsWithAI(category: selectedCategory)
+                            }
+                        } label: {
+                            if appState.isGeneratingQuests {
+                                ProgressView()
+                                    .tint(.white)
+                                    .scaleEffect(0.75)
+                                    .frame(width: 30, height: 30)
+                            } else {
+                                Image(systemName: "sparkles")
+                                    .font(.subheadline)
+                                    .fontWeight(.bold)
+                                    .foregroundStyle(.white)
+                                    .frame(width: 30, height: 30)
+                            }
+                        }
+                        .accessibilityLabel("Generate nearby quests")
+                        .disabled(appState.isGeneratingQuests)
+                        .background(Color.indigo, in: Circle())
                     }
                     .padding(.horizontal, 14)
                     .padding(.vertical, 12)
@@ -198,39 +210,19 @@ struct QuestsView: View {
                         .padding(.horizontal)
                     }
                     
-                    // Top / Recommended Lateral Scroll Section
-                    if !recommendedQuests.isEmpty {
-                        VStack(alignment: .leading, spacing: 12) {
-                            HStack {
-                                Label("Top Recommended", systemImage: "sparkles")
-                                    .font(.headline)
-                                    .fontWeight(.bold)
-                                Spacer()
-                                Text("\(recommendedQuests.count) quests")
-                                    .font(.caption)
-                                    .foregroundStyle(.secondary)
+                    if let questOfTheDay {
+                        DailyQuestCard(
+                            title: questOfTheDay.title,
+                            tagline: questOfTheDay.tagline,
+                            rewardXP: questOfTheDay.rewardXP,
+                            checkpointCount: questOfTheDay.steps.count,
+                            onOpen: {
+                                appState.showQuestDetail(questOfTheDay)
                             }
-                            .padding(.horizontal)
-                            
-                            ScrollView(.horizontal, showsIndicators: false) {
-                                HStack(spacing: 16) {
-                                    ForEach(recommendedQuests) { quest in
-                                        Button {
-                                            appState.showQuestDetail(quest)
-                                        } label: {
-                                            RecommendedQuestCard(
-                                                quest: quest,
-                                                liveDistance: appState.formattedLiveDistance(to: quest)
-                                            )
-                                        }
-                                        .buttonStyle(.plain)
-                                    }
-                                }
-                                .padding(.horizontal)
-                            }
-                        }
+                        )
+                        .padding(.horizontal)
                     }
-                    
+
                     // Closer to Farther Section (List)
                     VStack(alignment: .leading, spacing: 12) {
                         HStack {
@@ -244,42 +236,71 @@ struct QuestsView: View {
                         }
                         .padding(.horizontal)
                         
-                        LazyVStack(spacing: 12) {
-                            ForEach(nearbyQuests) { quest in
-                                Button {
-                                    appState.showQuestDetail(quest)
-                                } label: {
-                                    NearbyQuestRow(
-                                        quest: quest,
-                                        liveDistance: appState.formattedLiveDistance(to: quest)
-                                    ) {
-                                        appState.toggleSave(for: quest)
+                        if nearbyQuests.isEmpty {
+                            DiscoveryEmptyState(
+                                isCatalogueEmpty: appState.allQuests.isEmpty,
+                                catalogueError: appState.questCatalogService.errorMessage,
+                                onClearFilters: {
+                                    searchText = ""
+                                    selectedCategory = .all
+                                    selectedDifficulty = nil
+                                    selectedDuration = .any
+                                },
+                                onGenerate: {
+                                    Task {
+                                        await appState.generateNearbyQuestsWithAI(category: selectedCategory)
                                     }
                                 }
-                                .buttonStyle(.plain)
+                            )
+                            .padding(.horizontal)
+                        } else {
+                            LazyVStack(spacing: 12) {
+                                ForEach(nearbyQuests) { quest in
+                                    NearbyQuestRow(
+                                        quest: quest,
+                                        liveDistance: appState.cardDistanceText(for: quest),
+                                        onSelect: {
+                                            appState.showQuestDetail(quest)
+                                        },
+                                        onToggleSave: {
+                                            appState.toggleSave(for: quest)
+                                        }
+                                    )
+                                }
                             }
+                            .padding(.horizontal)
                         }
-                        .padding(.horizontal)
                     }
                     .padding(.bottom, 32)
                 }
             }
             .navigationTitle("Discover Quests")
             .navigationBarTitleDisplayMode(.inline)
-            .toolbar {
-                ToolbarItem(placement: .topBarLeading) {
-                    Button {
-                        appState.returnToInitialScreen()
-                    } label: {
-                        HStack(spacing: 4) {
-                            Image(systemName: "arrow.left")
-                            Text("Welcome")
-                                .font(.subheadline)
-                        }
-                        .foregroundStyle(.orange)
-                    }
+            .sheet(isPresented: $appState.isShowingOpenRouterKeySetup) {
+                OpenRouterKeySetupView(
+                    initialKey: OpenRouterQuestService.configuredAPIKey
+                ) { key in
+                    OpenRouterQuestService.saveAPIKey(key)
                 }
-                
+            }
+            .alert(
+                appState.appAlertTitle,
+                isPresented: Binding(
+                    get: { appState.aiGenerationMessage != nil },
+                    set: { isPresented in
+                        if !isPresented {
+                            appState.aiGenerationMessage = nil
+                        }
+                    }
+                )
+            ) {
+                Button("OK", role: .cancel) {
+                    appState.aiGenerationMessage = nil
+                }
+            } message: {
+                Text(appState.aiGenerationMessage ?? "")
+            }
+            .toolbar {
                 ToolbarItem(placement: .topBarTrailing) {
                     Button {
                         appState.isShowingLocationPicker = true
@@ -290,6 +311,91 @@ struct QuestsView: View {
                 }
             }
         }
+    }
+}
+
+struct DailyQuestCard: View {
+    let title: String
+    let tagline: String
+    let rewardXP: Int
+    let checkpointCount: Int
+    let onOpen: () -> Void
+
+    var body: some View {
+        Button(action: onOpen) {
+            HStack(spacing: 14) {
+                ZStack {
+                    Circle()
+                        .fill(Color.orange.opacity(0.18))
+                        .frame(width: 52, height: 52)
+                    Image(systemName: "sun.max.fill")
+                        .font(.title3)
+                        .foregroundStyle(.orange)
+                }
+
+                VStack(alignment: .leading, spacing: 4) {
+                    Text("QUEST OF THE DAY")
+                        .font(.caption2)
+                        .fontWeight(.black)
+                        .foregroundStyle(.orange)
+                    Text(title)
+                        .font(.subheadline)
+                        .fontWeight(.bold)
+                        .foregroundStyle(.primary)
+                        .lineLimit(1)
+                    Text(tagline)
+                        .font(.caption)
+                        .foregroundStyle(.secondary)
+                        .lineLimit(1)
+                }
+
+                Spacer()
+
+                VStack(alignment: .trailing, spacing: 4) {
+                    Text("+\(rewardXP) XP")
+                        .font(.caption)
+                        .fontWeight(.bold)
+                        .foregroundStyle(.orange)
+                    Label("\(checkpointCount)", systemImage: "mappin.circle.fill")
+                        .font(.caption2)
+                        .foregroundStyle(.secondary)
+                }
+            }
+            .padding(14)
+            .background(Color(.secondarySystemBackground), in: RoundedRectangle(cornerRadius: 18))
+            .overlay(
+                RoundedRectangle(cornerRadius: 18)
+                    .stroke(Color.orange.opacity(0.25), lineWidth: 1)
+            )
+        }
+        .buttonStyle(.plain)
+    }
+}
+
+struct DiscoveryEmptyState: View {
+    let isCatalogueEmpty: Bool
+    let catalogueError: String?
+    let onClearFilters: () -> Void
+    let onGenerate: () -> Void
+
+    var body: some View {
+        VStack(spacing: 10) {
+            Image(systemName: "binoculars.fill")
+                .font(.system(size: 34))
+                .foregroundStyle(.orange)
+            Text(catalogueError == nil ? (isCatalogueEmpty ? "No community quests here yet" : "No quests match those filters") : "Community catalogue unavailable")
+                .font(.headline)
+            Text(catalogueError ?? (isCatalogueEmpty ? "Create three AI walking quests for this location, then choose your favourite." : "Try a different search, category, difficulty or duration."))
+                .font(.caption)
+                .foregroundStyle(.secondary)
+                .multilineTextAlignment(.center)
+            Button(isCatalogueEmpty ? "Create 3 AI quests" : "Clear filters", action: isCatalogueEmpty ? onGenerate : onClearFilters)
+                .buttonStyle(.bordered)
+                .tint(.orange)
+        }
+        .frame(maxWidth: .infinity)
+        .padding(24)
+        .background(Color(.secondarySystemBackground), in: RoundedRectangle(cornerRadius: 18))
     }
 }
 
@@ -388,81 +494,85 @@ struct RecommendedQuestCard: View {
 struct NearbyQuestRow: View {
     let quest: Quest
     var liveDistance: String = ""
-    var onToggleSave: () -> Void
-    
+    let onSelect: () -> Void
+    let onToggleSave: () -> Void
+
     var body: some View {
         HStack(spacing: 14) {
-            // Category Icon box
-            ZStack {
-                RoundedRectangle(cornerRadius: 14)
-                    .fill(quest.isAIGenerated ? Color.purple.opacity(0.15) : Color.orange.opacity(0.12))
-                    .frame(width: 52, height: 52)
-                Image(systemName: quest.category.iconName)
-                    .font(.title3)
-                    .foregroundStyle(quest.isAIGenerated ? .purple : .orange)
-            }
-            
-            // Quest Info
-            VStack(alignment: .leading, spacing: 4) {
-                HStack(spacing: 6) {
-                    if quest.isAIGenerated {
-                        Text("✨ AI")
-                            .font(.system(size: 9, weight: .black))
-                            .foregroundStyle(.purple)
-                            .padding(.horizontal, 6)
-                            .padding(.vertical, 2)
-                            .background(Color.purple.opacity(0.12), in: Capsule())
+            Button(action: onSelect) {
+                HStack(spacing: 14) {
+                    ZStack {
+                        RoundedRectangle(cornerRadius: 14)
+                            .fill(quest.isAIGenerated ? Color.purple.opacity(0.15) : Color.orange.opacity(0.12))
+                            .frame(width: 52, height: 52)
+                        Image(systemName: quest.category.iconName)
+                            .font(.title3)
+                            .foregroundStyle(quest.isAIGenerated ? .purple : .orange)
                     }
 
-                    if quest.isCompleted {
-                        Label("Completed", systemImage: "checkmark.seal.fill")
-                            .font(.system(size: 9, weight: .black))
-                            .foregroundStyle(.green)
-                            .padding(.horizontal, 6)
-                            .padding(.vertical, 2)
-                            .background(Color.green.opacity(0.14), in: Capsule())
-                    }
-                    
-                    Text(quest.title)
-                        .font(.subheadline)
-                        .fontWeight(.bold)
-                        .foregroundStyle(.primary)
-                        .lineLimit(1)
-                    
-                    Spacer()
-                    
-                    Text("+\(quest.rewardXP) XP")
+                    VStack(alignment: .leading, spacing: 4) {
+                        HStack(spacing: 6) {
+                            if quest.isAIGenerated {
+                                Text("✨ AI")
+                                    .font(.system(size: 9, weight: .black))
+                                    .foregroundStyle(.purple)
+                                    .padding(.horizontal, 6)
+                                    .padding(.vertical, 2)
+                                    .background(Color.purple.opacity(0.12), in: Capsule())
+                            }
+
+                            if quest.isCompleted {
+                                Label("Completed", systemImage: "checkmark.seal.fill")
+                                    .font(.system(size: 9, weight: .black))
+                                    .foregroundStyle(.green)
+                                    .padding(.horizontal, 6)
+                                    .padding(.vertical, 2)
+                                    .background(Color.green.opacity(0.14), in: Capsule())
+                            }
+
+                            Text(quest.title)
+                                .font(.subheadline)
+                                .fontWeight(.bold)
+                                .foregroundStyle(.primary)
+                                .lineLimit(2)
+                                .fixedSize(horizontal: false, vertical: true)
+
+                            Spacer()
+
+                            Text("+\(quest.rewardXP) XP")
+                                .font(.caption2)
+                                .fontWeight(.semibold)
+                                .foregroundStyle(.orange)
+                        }
+
+                        Text(quest.tagline)
+                            .font(.caption)
+                            .foregroundStyle(.secondary)
+                            .lineLimit(1)
+
+                        HStack(spacing: 10) {
+                            Label(liveDistance.isEmpty ? quest.distanceFormatted : liveDistance, systemImage: "figure.walk")
+                            Text("•")
+                            Label(quest.durationFormatted, systemImage: "clock")
+                            Text("•")
+                            Text(quest.difficulty.rawValue)
+                        }
                         .font(.caption2)
-                        .fontWeight(.semibold)
-                        .foregroundStyle(.orange)
+                        .foregroundStyle(.secondary)
+                    }
+                    .frame(maxWidth: .infinity, alignment: .leading)
                 }
-                
-                Text(quest.tagline)
-                    .font(.caption)
-                    .foregroundStyle(.secondary)
-                    .lineLimit(1)
-                
-                HStack(spacing: 10) {
-                    Label(liveDistance.isEmpty ? quest.distanceFormatted : liveDistance, systemImage: "figure.walk")
-                    Text("•")
-                    Label(quest.durationFormatted, systemImage: "clock")
-                    Text("•")
-                    Text(quest.difficulty.rawValue)
-                }
-                .font(.caption2)
-                .foregroundStyle(.secondary)
             }
-            
-            // Bookmark / Save button
-            Button {
-                onToggleSave()
-            } label: {
+            .buttonStyle(.plain)
+
+            Button(action: onToggleSave) {
                 Image(systemName: quest.isSaved ? "bookmark.fill" : "bookmark")
                     .font(.subheadline)
                     .foregroundStyle(quest.isSaved ? .orange : .secondary)
                     .padding(8)
             }
             .buttonStyle(.plain)
+            .accessibilityLabel(quest.isSaved ? "Remove saved quest" : "Save quest")
         }
         .padding(12)
         .background(

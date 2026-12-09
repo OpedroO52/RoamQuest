@@ -215,16 +215,16 @@ struct LocationSwitcherView: View {
             do {
                 let response = try await search.start()
                 if !Task.isCancelled {
-                    let items = response.mapItems.map { item in
+                    let items: [PlaceSearchResult] = response.mapItems.compactMap { item in
+                        let location = item.location
                         let title = item.name ?? "Unknown Place"
-                        var subtitleParts: [String] = []
-                        if let locality = item.placemark.locality { subtitleParts.append(locality) }
-                        if let country = item.placemark.country { subtitleParts.append(country) }
-                        let subtitle = subtitleParts.joined(separator: ", ")
+                        let subtitle = item.addressRepresentations?.cityWithContext
+                            ?? item.addressRepresentations?.cityName
+                            ?? ""
                         return PlaceSearchResult(
                             title: title,
                             subtitle: subtitle,
-                            coordinate: item.placemark.coordinate
+                            coordinate: location.coordinate
                         )
                     }
                     self.searchResults = items

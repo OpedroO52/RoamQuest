@@ -96,20 +96,7 @@ struct SavedProgressView: View {
             }
             .navigationTitle("Saved & Progress")
             .navigationBarTitleDisplayMode(.inline)
-            .toolbar {
-                ToolbarItem(placement: .topBarLeading) {
-                    Button {
-                        appState.returnToInitialScreen()
-                    } label: {
-                        HStack(spacing: 4) {
-                            Image(systemName: "arrow.left")
-                            Text("Welcome")
-                                .font(.subheadline)
-                        }
-                        .foregroundStyle(.orange)
-                    }
-                }
-            }
+
         }
     }
 }

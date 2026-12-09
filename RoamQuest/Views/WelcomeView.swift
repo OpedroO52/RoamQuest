@@ -2,167 +2,153 @@
 //  WelcomeView.swift
 //  RoamQuest
 //
-//  Created by Pedro Assunção.
-//
 
 import SwiftUI
 
 struct WelcomeView: View {
     @Bindable var appState: AppState
-    
+    @State private var isShowingAccountManager = false
+
     var body: some View {
         ZStack {
-            // Background gradient
             LinearGradient(
                 colors: [
-                    Color(red: 0.08, green: 0.15, blue: 0.28),
-                    Color(red: 0.04, green: 0.08, blue: 0.16)
+                    Color(red: 0.05, green: 0.10, blue: 0.18),
+                    Color(red: 0.10, green: 0.19, blue: 0.28)
                 ],
                 startPoint: .topLeading,
                 endPoint: .bottomTrailing
             )
             .ignoresSafeArea()
 
-            MapGridBackground(spacing: 34, color: .white.opacity(0.08))
+            MapGridBackground(spacing: 36, color: .white.opacity(0.06))
                 .ignoresSafeArea()
-            
-            // Decorative background glow
-            Circle()
-                .fill(Color.orange.opacity(0.12))
-                .frame(width: 340, height: 340)
-                .blur(radius: 60)
-                .offset(x: -120, y: -200)
-            
-            Circle()
-                .fill(Color.blue.opacity(0.15))
-                .frame(width: 300, height: 300)
-                .blur(radius: 60)
-                .offset(x: 140, y: 180)
-            
-            VStack(spacing: 0) {
-                Spacer()
-                
-                // Logo & Icon
-                ZStack {
-                    RoundedRectangle(cornerRadius: 32, style: .continuous)
-                        .fill(
-                            LinearGradient(
-                                colors: [Color.orange, Color.pink],
-                                startPoint: .topLeading,
-                                endPoint: .bottomTrailing
-                            )
-                        )
-                        .frame(width: 104, height: 104)
-                        .shadow(color: Color.orange.opacity(0.4), radius: 24, x: 0, y: 12)
 
-                    MapGridBackground(spacing: 15, color: .white.opacity(0.34))
-                        .frame(width: 104, height: 104)
-                        .clipShape(RoundedRectangle(cornerRadius: 32, style: .continuous))
-                    
-                    Image(systemName: "location.north.circle.fill")
-                        .font(.system(size: 54, weight: .bold))
-                        .foregroundStyle(.white)
+            Circle()
+                .fill(Color.orange.opacity(0.20))
+                .frame(width: 300, height: 300)
+                .blur(radius: 70)
+                .offset(x: -120, y: -260)
+
+            VStack(spacing: 0) {
+                Spacer(minLength: 40)
+                WelcomeHero()
+                Spacer()
+                WelcomeEntryActions(
+                    onGuestEntry: {
+                        appState.enterAsGuest()
+                    },
+                    onAccountEntry: {
+                        isShowingAccountManager = true
+                    }
+                )
+                .padding(.horizontal, 24)
+                .padding(.bottom, 40)
+            }
+        }
+        .sheet(isPresented: $isShowingAccountManager) {
+            AccountManagerView(
+                appState: appState,
+                onAuthenticationSuccess: {
+                    appState.enterApp(to: .quests)
                 }
-                .padding(.bottom, 24)
-                
-                // App Title & Subtitle
+            )
+            .presentationDetents([.medium, .large])
+            .presentationDragIndicator(.visible)
+        }
+    }
+}
+
+struct WelcomeHero: View {
+    var body: some View {
+        VStack(spacing: 16) {
+            ZStack {
+                RoundedRectangle(cornerRadius: 28, style: .continuous)
+                    .fill(
+                        LinearGradient(
+                            colors: [Color.orange, Color(red: 0.94, green: 0.35, blue: 0.18)],
+                            startPoint: .topLeading,
+                            endPoint: .bottomTrailing
+                        )
+                    )
+                    .frame(width: 88, height: 88)
+                    .shadow(color: Color.orange.opacity(0.35), radius: 20, x: 0, y: 10)
+
+                Image(systemName: "map.fill")
+                    .font(.system(size: 40, weight: .bold))
+                    .foregroundStyle(.white)
+            }
+
+            VStack(spacing: 8) {
                 Text("RoamQuest")
                     .font(.system(size: 38, weight: .black, design: .rounded))
                     .foregroundStyle(.white)
-                    .padding(.bottom, 8)
-                
-                Text("AI-Powered Travel Discovery &\nGamified City Quests")
+
+                Text("Discover your city, one quest at a time.")
                     .font(.subheadline)
                     .fontWeight(.medium)
-                    .foregroundStyle(.white.opacity(0.75))
+                    .foregroundStyle(.white.opacity(0.74))
                     .multilineTextAlignment(.center)
-                    .padding(.horizontal, 36)
-                    .padding(.bottom, 16)
-                
-                // Destination Badge
-                HStack(spacing: 6) {
-                    Image(systemName: "mappin.and.ellipse")
-                        .font(.caption)
-                        .foregroundStyle(.orange)
-                    Text("Lisbon, Portugal")
-                        .font(.caption)
-                        .fontWeight(.semibold)
-                        .foregroundStyle(.white)
-                }
-                .padding(.horizontal, 14)
-                .padding(.vertical, 8)
-                .background(.ultraThinMaterial, in: Capsule())
-                .overlay(
-                    Capsule()
-                        .stroke(Color.white.opacity(0.15), lineWidth: 1)
-                )
-                
-                Spacer()
-                
-                // 2 Navigation Action Buttons
-                VStack(spacing: 16) {
-                    // Button 1: Explore Quests
-                    Button {
-                        withAnimation(.spring(response: 0.35, dampingFraction: 0.8)) {
-                            appState.enterApp(to: .quests)
-                        }
-                    } label: {
-                        HStack(spacing: 12) {
-                            Image(systemName: "compass.drawing")
-                                .font(.headline)
-                            Text("Explore Quests")
-                                .font(.headline)
-                                .fontWeight(.bold)
-                            Spacer()
-                            Image(systemName: "chevron.right")
-                                .font(.subheadline)
-                                .fontWeight(.semibold)
-                        }
-                        .foregroundStyle(.white)
-                        .padding(.horizontal, 22)
-                        .frame(height: 56)
-                        .background(
-                            LinearGradient(
-                                colors: [Color.orange, Color(red: 0.95, green: 0.45, blue: 0.15)],
-                                startPoint: .leading,
-                                endPoint: .trailing
-                            )
-                        )
-                        .clipShape(RoundedRectangle(cornerRadius: 18, style: .continuous))
-                        .shadow(color: Color.orange.opacity(0.35), radius: 12, x: 0, y: 6)
-                    }
-                    
-                    // Button 2: Direct Map Access
-                    Button {
-                        withAnimation(.spring(response: 0.35, dampingFraction: 0.8)) {
-                            appState.enterApp(to: .map)
-                        }
-                    } label: {
-                        HStack(spacing: 12) {
-                            Image(systemName: "map.fill")
-                                .font(.headline)
-                            Text("Open City Map")
-                                .font(.headline)
-                                .fontWeight(.bold)
-                            Spacer()
-                            Image(systemName: "chevron.right")
-                                .font(.subheadline)
-                                .fontWeight(.semibold)
-                        }
-                        .foregroundStyle(.white)
-                        .padding(.horizontal, 22)
-                        .frame(height: 56)
-                        .background(.ultraThinMaterial)
-                        .clipShape(RoundedRectangle(cornerRadius: 18, style: .continuous))
-                        .overlay(
-                            RoundedRectangle(cornerRadius: 18, style: .continuous)
-                                .stroke(Color.white.opacity(0.2), lineWidth: 1)
-                        )
-                    }
-                }
-                .padding(.horizontal, 28)
-                .padding(.bottom, 48)
             }
+
+            HStack(spacing: 14) {
+                WelcomeFeature(icon: "sparkles", title: "AI quests")
+                WelcomeFeature(icon: "mappin.and.ellipse", title: "Real places")
+                WelcomeFeature(icon: "trophy.fill", title: "Earn XP")
+            }
+            .padding(.top, 8)
+        }
+        .padding(.horizontal, 28)
+    }
+}
+
+struct WelcomeFeature: View {
+    let icon: String
+    let title: String
+
+    var body: some View {
+        Label(title, systemImage: icon)
+            .font(.caption2)
+            .fontWeight(.semibold)
+            .foregroundStyle(.white.opacity(0.82))
+    }
+}
+
+struct WelcomeEntryActions: View {
+    let onGuestEntry: () -> Void
+    let onAccountEntry: () -> Void
+
+    var body: some View {
+        VStack(spacing: 12) {
+            Button(action: onAccountEntry) {
+                Label("Log in or create account", systemImage: "person.crop.circle.fill")
+                    .font(.headline)
+                    .fontWeight(.bold)
+                    .foregroundStyle(.white)
+                    .frame(maxWidth: .infinity)
+                    .padding(.vertical, 16)
+                    .background(Color.orange, in: RoundedRectangle(cornerRadius: 16, style: .continuous))
+            }
+
+            Button(action: onGuestEntry) {
+                Text("Continue as guest")
+                    .font(.subheadline)
+                    .fontWeight(.semibold)
+                    .foregroundStyle(.white)
+                    .frame(maxWidth: .infinity)
+                    .padding(.vertical, 15)
+                    .background(.white.opacity(0.10), in: RoundedRectangle(cornerRadius: 16, style: .continuous))
+                    .overlay {
+                        RoundedRectangle(cornerRadius: 16, style: .continuous)
+                            .stroke(.white.opacity(0.18), lineWidth: 1)
+                    }
+            }
+
+            Text("Guest progress stays on this device. Create an account to keep your public explorer identity.")
+                .font(.caption2)
+                .foregroundStyle(.white.opacity(0.55))
+                .multilineTextAlignment(.center)
+                .padding(.top, 2)
         }
     }
 }

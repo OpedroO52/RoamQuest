@@ -30,13 +30,49 @@ struct RouteCalculationResult {
 
 enum RouteService {
     /// Calculate walking directions between two coordinates
+    /// Rejects an AI-generated leg if MapKit cannot provide a sensible walking route.
+    /// This catches locations separated by water, rail lines, or long detours.
+    static func isReasonableWalkingLeg(
+        from source: CLLocationCoordinate2D,
+        to destination: CLLocationCoordinate2D,
+        maximumRouteDistance: CLLocationDistance,
+        maximumDetourMultiplier: Double = 3.5
+    ) async -> Bool {
+        let sourceLocation = CLLocation(latitude: source.latitude, longitude: source.longitude)
+        let destinationLocation = CLLocation(latitude: destination.latitude, longitude: destination.longitude)
+        let straightLineDistance = sourceLocation.distance(from: destinationLocation)
+
+        guard straightLineDistance <= maximumRouteDistance else {
+            return false
+        }
+
+        let request = MKDirections.Request()
+        request.source = MKMapItem(location: sourceLocation, address: nil)
+        request.destination = MKMapItem(location: destinationLocation, address: nil)
+        request.transportType = .walking
+
+        do {
+            let response = try await MKDirections(request: request).calculateETA()
+            let permittedDetour = max(800, straightLineDistance * maximumDetourMultiplier)
+            return response.distance <= maximumRouteDistance && response.distance <= permittedDetour
+        } catch {
+            return false
+        }
+    }
+
     static func calculateWalkingRoute(
         from source: CLLocationCoordinate2D,
         to destination: CLLocationCoordinate2D
     ) async -> RouteCalculationResult? {
         let request = MKDirections.Request()
-        request.source = MKMapItem(placemark: MKPlacemark(coordinate: source))
-        request.destination = MKMapItem(placemark: MKPlacemark(coordinate: destination))
+        request.source = MKMapItem(
+            location: CLLocation(latitude: source.latitude, longitude: source.longitude),
+            address: nil
+        )
+        request.destination = MKMapItem(
+            location: CLLocation(latitude: destination.latitude, longitude: destination.longitude),
+            address: nil
+        )
         request.transportType = .walking
         
         let directions = MKDirections(request: request)

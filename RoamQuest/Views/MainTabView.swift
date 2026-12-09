@@ -63,6 +63,12 @@ struct MainTabView: View {
                 .presentationDetents([.medium])
                 .presentationDragIndicator(.visible)
         }
+        // Account sheet can be opened from any gated online feature.
+        .sheet(isPresented: $appState.isShowingAccountManager) {
+            AccountManagerView(appState: appState)
+                .presentationDetents([.medium, .large])
+                .presentationDragIndicator(.visible)
+        }
         // Quest Completion Celebration Sheet
         .sheet(item: $appState.completedQuestForCelebration) { quest in
             QuestCompletionView(

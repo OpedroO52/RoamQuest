@@ -37,6 +37,8 @@ enum AppTab: Int, Hashable, CaseIterable {
 
 @Observable
 final class AppState {
+    private let onboardingCompletedKey = "roamQuest.hasCompletedOnboarding"
+    var hasCompletedOnboarding: Bool
     var hasDismissedInitialScreen: Bool = false
     var selectedTab: AppTab = .quests
     var selectedQuestForDetail: Quest? = nil
@@ -44,22 +46,37 @@ final class AppState {
     var currentActiveRoute: RouteCalculationResult? = nil
     var isCalculatingRoute: Bool = false
     var isGeneratingQuests: Bool = false
+    var aiGenerationMessage: String? = nil
+    var appAlertTitle: String = "AI quest generator"
+    var isShowingOpenRouterKeySetup: Bool = false
+    var isUploadingPhotoEvidence: Bool = false
+    var photoEvidenceError: String? = nil
+    var personalQuestRatings: [UUID: Int] = [:]
     private var questGenerationRequestID = UUID()
     private var routeRequestID = UUID()
     private var questGenerationNumber = 0
     
     // Modal states
     var isShowingLocationPicker: Bool = false
+    var isShowingAccountManager: Bool = false
     var completedQuestForCelebration: Quest? = nil
     
     // Core Location Manager
     let locationManager = LocationManager()
     
-    // Sample state lists
-    var allQuests: [Quest] = MockData.sampleQuests
-    var userProfile: UserProfile = MockData.sampleProfile
+    // Community quest catalogue and personal progress are kept separately.
+    var allQuests: [Quest] = []
+    var userProfile: UserProfile = MockData.emptyProfile
+    let leaderboardService = FirebaseLeaderboardService()
+    let questCatalogService = FirebaseQuestCatalogService()
+    let accountService = FirebaseAccountService()
+    let photoEvidenceService = FirebasePhotoEvidenceService()
+    private let persistence = AppPersistence()
     
     init() {
+        hasCompletedOnboarding = UserDefaults.standard.bool(forKey: onboardingCompletedKey)
+        accountService.refreshSession()
+        restorePersistedState()
         locationManager.requestPermission()
         
         // Listen for location changes
@@ -67,6 +84,14 @@ final class AppState {
             guard let self = self else { return }
             Task { @MainActor in
                 await self.recalculateActiveRoute()
+            }
+        }
+
+        Task { @MainActor in
+            await loadSharedQuests()
+            if accountService.isRegisteredUser {
+                await leaderboardService.start()
+                await leaderboardService.sync(profile: userProfile)
             }
         }
     }
@@ -87,10 +112,18 @@ final class AppState {
         _ = locationManager.locationRevision
         return locationManager.formattedDistance(to: quest.startCoordinate)
     }
+
+    func cardDistanceText(for quest: Quest) -> String {
+        let liveDistance = liveDistanceMeters(to: quest)
+        // A selected simulator/test location can be in another city. In that case,
+        // the quest's verified walking distance is clearer than a misleading live distance.
+        return liveDistance > 20_000 ? quest.distanceFormatted : formattedLiveDistance(to: quest)
+    }
     
     // MARK: - AI Nearby Quest Generation (Worldwide)
     @MainActor
     func generateNearbyQuestsWithAI(category: QuestCategory = .all) async {
+        appAlertTitle = "AI quest generator"
         let requestID = UUID()
         questGenerationRequestID = requestID
         isGeneratingQuests = true
@@ -101,20 +134,65 @@ final class AppState {
         }
 
         questGenerationNumber += 1
-        let generated = await AIQuestService.generateNearbyQuests(
-            at: locationManager.currentCoordinate,
-            locationName: locationManager.currentLocationName,
-            cityName: locationManager.currentCityName,
-            category: category,
-            generationNumber: questGenerationNumber
-        )
+        let coordinate = locationManager.currentCoordinate
+        let locationName = locationManager.currentLocationName
+        let cityName = locationManager.currentCityName
 
-        guard !Task.isCancelled, questGenerationRequestID == requestID else {
-            return
+        do {
+            let generated: [Quest]
+            do {
+                generated = try await OpenRouterQuestService.generateNearbyQuests(
+                    at: coordinate,
+                    locationName: locationName,
+                    cityName: cityName,
+                    category: category,
+                    generationNumber: questGenerationNumber
+                )
+            } catch {
+                // A free model can occasionally return one invalid place. Retry once with
+                // a fresh variation before presenting an error to the explorer.
+                generated = try await OpenRouterQuestService.generateNearbyQuests(
+                    at: coordinate,
+                    locationName: locationName,
+                    cityName: cityName,
+                    category: category,
+                    generationNumber: questGenerationNumber + 100
+                )
+            }
+
+            guard !Task.isCancelled, questGenerationRequestID == requestID else {
+                return
+            }
+
+            // Keep prior suggestions so every tap expands the available quest list.
+            allQuests.insert(contentsOf: generated, at: 0)
+            persistState()
+
+            var publishedCount = 0
+            for quest in generated {
+                do {
+                    try await questCatalogService.publish(quest)
+                    publishedCount += 1
+                } catch {
+                    // The quests remain usable locally even if the shared catalogue is temporarily unavailable.
+                }
+            }
+
+            aiGenerationMessage = publishedCount == generated.count
+                ? "Created \(generated.count) new community quests. Choose one to start."
+                : "Created \(generated.count) new quests. They are saved on this device and will retry online later."
+        } catch {
+            guard !Task.isCancelled, questGenerationRequestID == requestID else {
+                return
+            }
+
+            if let generationError = error as? OpenRouterQuestService.GenerationError,
+               case .missingAPIKey = generationError {
+                isShowingOpenRouterKeySetup = true
+            } else {
+                aiGenerationMessage = "OpenRouter could not create quests. \(error.localizedDescription)"
+            }
         }
-
-        // Keep prior suggestions so every tap expands the available quest list.
-        allQuests.insert(contentsOf: generated, at: 0)
     }
     
     // Location switching helpers
@@ -135,8 +213,32 @@ final class AppState {
     }
     
     // Navigation helpers
+    func completeOnboarding() {
+        hasCompletedOnboarding = true
+        UserDefaults.standard.set(true, forKey: onboardingCompletedKey)
+    }
+
+    func resetOnboardingForDemo() {
+        hasCompletedOnboarding = false
+        UserDefaults.standard.set(false, forKey: onboardingCompletedKey)
+        hasDismissedInitialScreen = false
+    }
+
     func enterApp(to tab: AppTab) {
         selectedTab = tab
+        hasDismissedInitialScreen = true
+    }
+
+    /// Ends any Firebase session before entering guest mode, so account-only data stays private.
+    func enterAsGuest() {
+        persistState()
+        guard accountService.signOut() else { return }
+
+        restorePersistedState()
+        leaderboardService.resetSession()
+        leaderboardService.clearPublicContent()
+        isShowingAccountManager = false
+        selectedTab = .quests
         hasDismissedInitialScreen = true
     }
     
@@ -174,6 +276,7 @@ final class AppState {
         Task { @MainActor in
             await recalculateActiveRoute()
         }
+        persistState()
     }
     
     func endActiveQuest() {
@@ -187,8 +290,22 @@ final class AppState {
         }
         activeQuestOnMap = nil
         currentActiveRoute = nil
+        persistState()
     }
     
+    /// Simulator-only UI uses this to demonstrate location-gated checkpoints without a physical device.
+    func moveToActiveCheckpointForDemo() {
+        guard let checkpoint = activeTargetCheckpoint else { return }
+
+        locationManager.simulatedCoordinate = checkpoint.coordinate
+        locationManager.customLocationTitle = checkpoint.locationName
+        locationManager.locationRevision += 1
+
+        Task { @MainActor in
+            await recalculateActiveRoute()
+        }
+    }
+
     func checkInCurrentCheckpoint() {
         guard var activeQuest = activeQuestOnMap else { return }
         guard let stepIndex = activeQuest.steps.firstIndex(where: { !$0.isCompleted }) else { return }
@@ -214,6 +331,7 @@ final class AppState {
             Task { @MainActor in
                 await recalculateActiveRoute()
             }
+            persistState()
         }
     }
     
@@ -231,7 +349,8 @@ final class AppState {
         
         // Update user profile statistics
         userProfile.completedQuestsCount += 1
-        userProfile.currentXP += completedQuest.rewardXP
+        let earnedXP = completedQuest.rewardXP + completedQuest.completedBonusXP
+        userProfile.currentXP += earnedXP
         userProfile.placesDiscoveredCount += completedQuest.steps.count
         userProfile.distanceExploredKm += Double(completedQuest.distanceMeters) / 1000.0
         
@@ -245,15 +364,20 @@ final class AppState {
         let historyItem = QuestHistoryItem(
             questTitle: completedQuest.title,
             completionDate: "Just now",
-            xpEarned: completedQuest.rewardXP,
+            xpEarned: earnedXP,
             badgeName: completedQuest.badgeReward
         )
         userProfile.recentHistory.insert(historyItem, at: 0)
+
+        Task { @MainActor in
+            await leaderboardService.sync(profile: userProfile)
+        }
         
         // Trigger completion modal
         completedQuestForCelebration = completedQuest
         activeQuestOnMap = nil
         currentActiveRoute = nil
+        persistState()
     }
     
     @MainActor
@@ -291,8 +415,306 @@ final class AppState {
     }
     
     func toggleSave(for quest: Quest) {
-        if let index = allQuests.firstIndex(where: { $0.id == quest.id }) {
-            allQuests[index].isSaved.toggle()
+        guard let index = allQuests.firstIndex(where: { $0.id == quest.id }) else {
+            return
         }
+
+        allQuests[index].isSaved.toggle()
+        persistState()
+    }
+
+    func createAccount(email: String, password: String, name: String, username: String) async -> Bool {
+        persistState()
+        guard !name.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty,
+              !username.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
+        else {
+            accountService.showValidationError("Enter a display name and username.")
+            return false
+        }
+
+        guard await accountService.createAccount(email: email, password: password) else {
+            return false
+        }
+
+        restorePersistedState()
+        updateProfile(name: name, username: username)
+        await refreshOnlineAccount()
+        return true
+    }
+
+    func signIn(email: String, password: String) async -> Bool {
+        persistState()
+        guard await accountService.signIn(email: email, password: password) else {
+            return false
+        }
+
+        restorePersistedState()
+        await refreshOnlineAccount()
+        return true
+    }
+
+    func signOut() {
+        persistState()
+        guard accountService.signOut() else { return }
+
+        restorePersistedState()
+        Task { @MainActor in
+            await refreshOnlineAccount()
+        }
+    }
+
+    func updateProfile(name: String, username: String) {
+        userProfile.name = name.trimmingCharacters(in: .whitespacesAndNewlines)
+        userProfile.username = username.trimmingCharacters(in: .whitespacesAndNewlines)
+        persistState()
+
+        Task { @MainActor in
+            await leaderboardService.sync(profile: userProfile)
+        }
+    }
+
+    private func refreshOnlineAccount() async {
+        leaderboardService.resetSession()
+        accountService.refreshSession()
+
+        if accountService.isRegisteredUser {
+            await leaderboardService.start()
+            await leaderboardService.sync(profile: userProfile)
+        } else {
+            leaderboardService.clearPublicContent()
+        }
+    }
+
+    func submitPhotoEvidence(_ imageData: Data, for step: QuestStep) async {
+        guard accountService.isRegisteredUser else {
+            photoEvidenceError = "Sign in to upload and share photo evidence."
+            return
+        }
+
+        guard var activeQuest = activeQuestOnMap,
+              let stepIndex = activeQuest.steps.firstIndex(where: { $0.id == step.id }),
+              activeQuest.steps[stepIndex].requirements.contains(where: { $0.kind == .photo })
+        else {
+            return
+        }
+
+        isUploadingPhotoEvidence = true
+        photoEvidenceError = nil
+        defer { isUploadingPhotoEvidence = false }
+
+        do {
+            let userID = try await leaderboardService.authenticatedUserID()
+            let evidenceURL = try await photoEvidenceService.upload(
+                imageData: imageData,
+                userID: userID,
+                questID: activeQuest.id,
+                stepID: step.id
+            )
+
+            activeQuest.steps[stepIndex].photoEvidenceURL = evidenceURL.absoluteString
+            activeQuest.steps[stepIndex].completedBonusRequirements.insert(.photo)
+            activeQuestOnMap = activeQuest
+
+            if let questIndex = allQuests.firstIndex(where: { $0.id == activeQuest.id }) {
+                allQuests[questIndex] = activeQuest
+            }
+
+            await leaderboardService.publishPhotoEvidence(
+                imageURL: evidenceURL,
+                questID: activeQuest.id,
+                stepID: step.id,
+                questTitle: activeQuest.title,
+                profile: userProfile
+            )
+            persistState()
+        } catch {
+            photoEvidenceError = "Your photo could not be uploaded. Please try again."
+        }
+    }
+
+    func completeBonusRequirement(
+        _ kind: QuestRequirementKind,
+        for step: QuestStep,
+        answer: String? = nil
+    ) -> Bool {
+        guard accountService.isRegisteredUser else {
+            return false
+        }
+
+        guard var activeQuest = activeQuestOnMap,
+              let stepIndex = activeQuest.steps.firstIndex(where: { $0.id == step.id }),
+              let requirement = activeQuest.steps[stepIndex].requirements.first(where: { $0.kind == kind }),
+              !requirement.isRequired
+        else {
+            return false
+        }
+
+        if kind == .quiz,
+           let expectedAnswer = requirement.quizAnswer,
+           answer?.trimmingCharacters(in: .whitespacesAndNewlines)
+               .localizedCaseInsensitiveCompare(expectedAnswer) != .orderedSame {
+            return false
+        }
+
+        activeQuest.steps[stepIndex].completedBonusRequirements.insert(kind)
+        activeQuestOnMap = activeQuest
+
+        if let questIndex = allQuests.firstIndex(where: { $0.id == activeQuest.id }) {
+            allQuests[questIndex] = activeQuest
+        }
+
+        persistState()
+        return true
+    }
+
+    func updateProfile(name: String, username: String, title: String) {
+        let cleanedName = name.trimmingCharacters(in: .whitespacesAndNewlines)
+        let cleanedUsername = username.trimmingCharacters(in: .whitespacesAndNewlines)
+        let cleanedTitle = title.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !cleanedName.isEmpty, !cleanedUsername.isEmpty else { return }
+
+        userProfile.name = cleanedName
+        userProfile.username = cleanedUsername.hasPrefix("@") ? cleanedUsername : "@\(cleanedUsername)"
+        userProfile.title = cleanedTitle.isEmpty ? "Explorer" : cleanedTitle
+        persistState()
+
+        if accountService.isRegisteredUser {
+            Task { @MainActor in
+                await leaderboardService.sync(profile: userProfile)
+            }
+        }
+    }
+
+    func reportQuest(_ quest: Quest, reason: String) async {
+        guard accountService.isRegisteredUser else {
+            appAlertTitle = "Report a quest"
+            aiGenerationMessage = "Log in to report a location or route issue."
+            isShowingAccountManager = true
+            return
+        }
+
+        do {
+            try await questCatalogService.report(quest: quest, reason: reason)
+            appAlertTitle = "Report submitted"
+            aiGenerationMessage = "Thanks — the quest will be reviewed before it is improved or removed."
+        } catch {
+            appAlertTitle = "Report a quest"
+            aiGenerationMessage = "Your report could not be sent. Please try again."
+        }
+    }
+
+    func rateQuest(_ quest: Quest, rating: Int) async {
+        guard accountService.isRegisteredUser else {
+            appAlertTitle = "Community rating"
+            aiGenerationMessage = "Log in to rate community quests."
+            isShowingAccountManager = true
+            return
+        }
+
+        do {
+            let updatedQuest = try await questCatalogService.rate(quest: quest, rating: rating)
+            if let index = allQuests.firstIndex(where: { $0.id == quest.id }) {
+                allQuests[index].averageRating = updatedQuest.averageRating
+                allQuests[index].ratingCount = updatedQuest.ratingCount
+            }
+            personalQuestRatings[quest.id] = rating
+            persistState()
+        } catch {
+            appAlertTitle = "Community rating"
+            aiGenerationMessage = "Your rating could not be saved. Please try again."
+        }
+    }
+
+    private func loadSharedQuests() async {
+        let sharedQuests = await questCatalogService.loadQuests()
+        guard !sharedQuests.isEmpty else { return }
+
+        let personalQuests = Dictionary(uniqueKeysWithValues: allQuests.map { ($0.id, $0) })
+        let mergedQuests = sharedQuests.map { sharedQuest in
+            guard let personalQuest = personalQuests[sharedQuest.id] else { return sharedQuest }
+            return applyingPersonalProgress(from: personalQuest, to: sharedQuest)
+        }
+        let sharedQuestIDs = Set(sharedQuests.map(\.id))
+        let localOnlyQuests = allQuests.filter { !sharedQuestIDs.contains($0.id) }
+        allQuests = mergedQuests + localOnlyQuests
+        activeQuestOnMap = allQuests.first(where: \.isInProgress)
+        persistState()
+    }
+
+    private func applyingPersonalProgress(from personalQuest: Quest, to sharedQuest: Quest) -> Quest {
+        var mergedQuest = sharedQuest
+        mergedQuest.isSaved = personalQuest.isSaved
+        mergedQuest.isInProgress = personalQuest.isInProgress
+        mergedQuest.steps = sharedQuest.steps.map { sharedStep in
+            guard let personalStep = personalQuest.steps.first(where: { $0.stepNumber == sharedStep.stepNumber }) else {
+                return sharedStep
+            }
+            var mergedStep = sharedStep
+            mergedStep.isCompleted = personalStep.isCompleted
+            mergedStep.completedBonusRequirements = personalStep.completedBonusRequirements
+            mergedStep.photoEvidenceURL = personalStep.photoEvidenceURL
+            return mergedStep
+        }
+        mergedQuest.completedStepsCount = mergedQuest.steps.filter(\.isCompleted).count
+        return mergedQuest
+    }
+
+    private var persistenceProfileID: String {
+        guard accountService.isRegisteredUser, let userID = accountService.userID else {
+            return "guest"
+        }
+        return "account.\(userID)"
+    }
+
+    private func restorePersistedState() {
+        allQuests = []
+        userProfile = MockData.emptyProfile
+        personalQuestRatings = [:]
+        activeQuestOnMap = nil
+        currentActiveRoute = nil
+
+        guard let snapshot = persistence.load(profileID: persistenceProfileID) else { return }
+
+        userProfile = snapshot.profile.applying(to: userProfile)
+        personalQuestRatings = Dictionary(
+            uniqueKeysWithValues: (snapshot.ratings ?? [:]).compactMap { key, rating in
+                guard let questID = UUID(uuidString: key) else { return nil }
+                return (questID, rating)
+            }
+        )
+        let savedQuests = Dictionary(uniqueKeysWithValues: snapshot.quests.map { ($0.title, $0) })
+
+        allQuests = allQuests.map { quest in
+            guard let savedQuest = savedQuests[quest.title] else { return quest }
+
+            var restoredQuest = quest
+            restoredQuest.isSaved = savedQuest.isSaved
+            restoredQuest.isInProgress = savedQuest.isInProgress
+            restoredQuest.steps = restoredQuest.steps.map { step in
+                var restoredStep = step
+                restoredStep.isCompleted = savedQuest.completedStepNumbers.contains(step.stepNumber)
+                restoredStep.completedBonusRequirements = Set(
+                    (savedQuest.bonusRequirementKinds[step.stepNumber] ?? []).compactMap(QuestRequirementKind.init(rawValue:))
+                )
+                restoredStep.photoEvidenceURL = savedQuest.photoEvidenceURLs[step.stepNumber]
+                return restoredStep
+            }
+            restoredQuest.completedStepsCount = restoredQuest.steps.filter(\.isCompleted).count
+            return restoredQuest
+        }
+
+        let restoredGeneratedQuests = (snapshot.generatedQuests ?? []).compactMap { $0.makeQuest() }
+        allQuests.insert(contentsOf: restoredGeneratedQuests, at: 0)
+
+        activeQuestOnMap = allQuests.first(where: \.isInProgress)
+    }
+
+    private func persistState() {
+        persistence.save(
+            quests: allQuests,
+            profile: userProfile,
+            ratings: personalQuestRatings,
+            profileID: persistenceProfileID
+        )
     }
 }

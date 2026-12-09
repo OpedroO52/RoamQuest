@@ -11,6 +11,19 @@ struct QuestDetailView: View {
     let quest: Quest
     @Bindable var appState: AppState
     @Environment(\.dismiss) private var dismiss
+
+    private var currentQuest: Quest {
+        appState.allQuests.first(where: { $0.id == quest.id }) ?? quest
+    }
+
+    private var isQuestSaved: Bool {
+        currentQuest.isSaved
+    }
+
+    private var ratingLabel: String {
+        guard currentQuest.ratingCount > 0 else { return "New" }
+        return String(format: "%.1f ★", currentQuest.averageRating)
+    }
     
     var body: some View {
         ScrollView(.vertical, showsIndicators: false) {
@@ -50,12 +63,13 @@ struct QuestDetailView: View {
                             Button {
                                 appState.toggleSave(for: quest)
                             } label: {
-                                Image(systemName: quest.isSaved ? "bookmark.fill" : "bookmark")
+                                Image(systemName: isQuestSaved ? "bookmark.fill" : "bookmark")
                                     .font(.headline)
                                     .foregroundStyle(.white)
                                     .padding(10)
                                     .background(.ultraThinMaterial, in: Circle())
                             }
+                            .accessibilityLabel(isQuestSaved ? "Remove saved quest" : "Save quest")
                         }
                         
                         Spacer()
@@ -78,7 +92,7 @@ struct QuestDetailView: View {
                     StatPill(icon: "clock.fill", title: "Duration", value: quest.durationFormatted)
                     StatPill(icon: "figure.walk", title: "Distance", value: quest.distanceFormatted)
                     StatPill(icon: "gauge.with.needle.fill", title: "Difficulty", value: quest.difficulty.rawValue)
-                    StatPill(icon: "star.fill", title: "Rating", value: "4.9 ★")
+                    StatPill(icon: "star.fill", title: "Rating", value: ratingLabel)
                 }
                 
                 // About Quest
@@ -93,6 +107,14 @@ struct QuestDetailView: View {
                         .lineSpacing(4)
                 }
                 
+                QuestRatingSection(
+                    quest: currentQuest,
+                    personalRating: appState.personalQuestRatings[currentQuest.id],
+                    appState: appState
+                )
+
+                QuestReportMenu(quest: currentQuest, appState: appState)
+
                 // Rewards Section
                 VStack(alignment: .leading, spacing: 12) {
                     Text("Quest Rewards")
@@ -240,6 +262,76 @@ struct QuestDetailView: View {
             .padding(.top, 16)
         }
         .navigationBarTitleDisplayMode(.inline)
+    }
+}
+
+struct QuestRatingSection: View {
+    let quest: Quest
+    let personalRating: Int?
+    @Bindable var appState: AppState
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 10) {
+            HStack {
+                VStack(alignment: .leading, spacing: 3) {
+                    Text("Community rating")
+                        .font(.headline)
+                    Text(personalRating == nil
+                        ? (quest.ratingCount == 0 ? "Be the first to rate this quest." : "Based on \(quest.ratingCount) community rating\(quest.ratingCount == 1 ? "" : "s").")
+                        : "Your rating: \(personalRating ?? 0) out of 5 stars.")
+                        .font(.caption)
+                        .foregroundStyle(.secondary)
+                }
+                Spacer()
+                if quest.ratingCount > 0 {
+                    Text(String(format: "%.1f", quest.averageRating))
+                        .font(.title3.weight(.bold))
+                        .foregroundStyle(.orange)
+                }
+            }
+
+            HStack(spacing: 8) {
+                ForEach(1...5, id: \.self) { value in
+                    Button {
+                        Task {
+                            await appState.rateQuest(quest, rating: value)
+                        }
+                    } label: {
+                        Image(systemName: value <= (personalRating ?? Int(quest.averageRating.rounded())) ? "star.fill" : "star")
+                            .font(.title3)
+                            .foregroundStyle(.orange)
+                    }
+                    .buttonStyle(.plain)
+                    .accessibilityLabel("Rate \(value) out of 5 stars")
+                }
+                Spacer()
+            }
+        }
+        .padding(14)
+        .background(Color(.secondarySystemBackground), in: RoundedRectangle(cornerRadius: 16))
+    }
+}
+
+struct QuestReportMenu: View {
+    let quest: Quest
+    @Bindable var appState: AppState
+
+    var body: some View {
+        Menu {
+            Button("Incorrect location") { submit("Incorrect location") }
+            Button("Unsafe or impractical route") { submit("Unsafe or impractical route") }
+            Button("Inappropriate content") { submit("Inappropriate content") }
+        } label: {
+            Label("Report an issue with this quest", systemImage: "exclamationmark.bubble")
+                .font(.caption)
+                .foregroundStyle(.secondary)
+        }
+    }
+
+    private func submit(_ reason: String) {
+        Task {
+            await appState.reportQuest(quest, reason: reason)
+        }
     }
 }
 

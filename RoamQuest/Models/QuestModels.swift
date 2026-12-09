@@ -56,8 +56,28 @@ struct QuestRequirement: Identifiable, Hashable, Codable {
     let detail: String
     let bonusXP: Int
     let isRequired: Bool
+    let quizPrompt: String?
+    let quizAnswer: String?
 
     var id: QuestRequirementKind { kind }
+
+    init(
+        kind: QuestRequirementKind,
+        title: String,
+        detail: String,
+        bonusXP: Int,
+        isRequired: Bool,
+        quizPrompt: String? = nil,
+        quizAnswer: String? = nil
+    ) {
+        self.kind = kind
+        self.title = title
+        self.detail = detail
+        self.bonusXP = bonusXP
+        self.isRequired = isRequired
+        self.quizPrompt = quizPrompt
+        self.quizAnswer = quizAnswer
+    }
 
     static let location = QuestRequirement(
         kind: .location,
@@ -79,6 +99,8 @@ struct QuestStep: Identifiable, Hashable {
     var category: String
     var estimatedVisitTime: String
     var requirements: [QuestRequirement]
+    var completedBonusRequirements: Set<QuestRequirementKind>
+    var photoEvidenceURL: String?
     
     init(
         id: UUID = UUID(),
@@ -90,7 +112,9 @@ struct QuestStep: Identifiable, Hashable {
         isCompleted: Bool = false,
         category: String = "Historic Landmark",
         estimatedVisitTime: String = "20 mins",
-        requirements: [QuestRequirement] = [.location]
+        requirements: [QuestRequirement] = [.location],
+        completedBonusRequirements: Set<QuestRequirementKind> = [],
+        photoEvidenceURL: String? = nil
     ) {
         self.id = id
         self.stepNumber = stepNumber
@@ -102,6 +126,14 @@ struct QuestStep: Identifiable, Hashable {
         self.category = category
         self.estimatedVisitTime = estimatedVisitTime
         self.requirements = requirements
+        self.completedBonusRequirements = completedBonusRequirements
+        self.photoEvidenceURL = photoEvidenceURL
+    }
+
+    var completedBonusXP: Int {
+        requirements
+            .filter { !$0.isRequired && completedBonusRequirements.contains($0.kind) }
+            .reduce(0) { $0 + $1.bonusXP }
     }
     
     static func == (lhs: QuestStep, rhs: QuestStep) -> Bool {
@@ -147,6 +179,8 @@ struct Quest: Identifiable, Hashable {
     var completedStepsCount: Int
     var isRecommended: Bool
     var isAIGenerated: Bool
+    var averageRating: Double
+    var ratingCount: Int
     
     init(
         id: UUID = UUID(),
@@ -165,7 +199,9 @@ struct Quest: Identifiable, Hashable {
         isInProgress: Bool = false,
         completedStepsCount: Int = 0,
         isRecommended: Bool = false,
-        isAIGenerated: Bool = false
+        isAIGenerated: Bool = false,
+        averageRating: Double = 0,
+        ratingCount: Int = 0
     ) {
         self.id = id
         self.title = title
@@ -184,6 +220,8 @@ struct Quest: Identifiable, Hashable {
         self.completedStepsCount = completedStepsCount
         self.isRecommended = isRecommended
         self.isAIGenerated = isAIGenerated
+        self.averageRating = averageRating
+        self.ratingCount = ratingCount
     }
     
     var distanceFormatted: String {
@@ -211,6 +249,10 @@ struct Quest: Identifiable, Hashable {
 
     var isCompleted: Bool {
         !steps.isEmpty && completedStepsCount >= steps.count
+    }
+
+    var completedBonusXP: Int {
+        steps.reduce(0) { $0 + $1.completedBonusXP }
     }
     
     static func == (lhs: Quest, rhs: Quest) -> Bool {
@@ -316,7 +358,9 @@ enum MockData {
                             title: "Castle history quiz",
                             detail: "Answer a short question about the fortress after checking in.",
                             bonusXP: 50,
-                            isRequired: false
+                            isRequired: false,
+                            quizPrompt: "Which Portuguese king is known as the Poet King and restored Leiria Castle?",
+                            quizAnswer: "Dinis"
                         )
                     ]
                 )
@@ -402,6 +446,20 @@ enum MockData {
         )
     ]
     
+    static let emptyProfile = UserProfile(
+        name: "Explorer",
+        username: "@explorer",
+        title: "New Explorer",
+        level: 1,
+        currentXP: 0,
+        nextLevelXP: 500,
+        completedQuestsCount: 0,
+        distanceExploredKm: 0,
+        placesDiscoveredCount: 0,
+        favoriteQuests: [],
+        recentHistory: []
+    )
+
     static let sampleProfile = UserProfile(
         name: "Pedro Assunção",
         username: "@pedro_roams",

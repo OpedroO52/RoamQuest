@@ -6,6 +6,16 @@
 	objectVersion = 110;
 	objects = {
 
+/* Begin PBXBuildFile section */
+		94091C0130A64B1300289E32 /* FirebaseAnalytics in Frameworks */ = {isa = PBXBuildFile; productRef = 94091C0030A64B1300289E32 /* FirebaseAnalytics */; };
+		94091C0330A64B1300289E32 /* FirebaseAuth in Frameworks */ = {isa = PBXBuildFile; productRef = 94091C0230A64B1300289E32 /* FirebaseAuth */; };
+		94091C0530A64B1300289E32 /* FirebaseFirestore in Frameworks */ = {isa = PBXBuildFile; productRef = 94091C0430A64B1300289E32 /* FirebaseFirestore */; };
+		94091C0730A64B1300289E32 /* FirebaseStorage in Frameworks */ = {isa = PBXBuildFile; productRef = 94091C0630A64B1300289E32 /* FirebaseStorage */; };
+		94091C1030A6A7FC00289E32 /* FirebaseAILogic in Frameworks */ = {isa = PBXBuildFile; productRef = 94091C0F30A6A7FC00289E32 /* FirebaseAILogic */; };
+		94091C1230A6A80200289E32 /* FirebaseAppCheck in Frameworks */ = {isa = PBXBuildFile; productRef = 94091C1130A6A80200289E32 /* FirebaseAppCheck */; };
+		94A16E1630B901DC009561D7 /* OnboardingKit in Frameworks */ = {isa = PBXBuildFile; productRef = 94A16E1530B901DC009561D7 /* OnboardingKit */; };
+/* End PBXBuildFile section */
+
 /* Begin PBXFileReference section */
 		948CC5DF30951D950058D424 /* RoamQuest.app */ = {isa = PBXFileReference; explicitFileType = wrapper.application; includeInIndex = 0; path = RoamQuest.app; sourceTree = BUILT_PRODUCTS_DIR; };
 /* End PBXFileReference section */
@@ -22,15 +32,30 @@
 		948CC5DC30951D950058D424 /* Frameworks */ = {
 			isa = PBXFrameworksBuildPhase;
 			files = (
+				94091C0130A64B1300289E32 /* FirebaseAnalytics in Frameworks */,
+				94091C0730A64B1300289E32 /* FirebaseStorage in Frameworks */,
+				94091C0330A64B1300289E32 /* FirebaseAuth in Frameworks */,
+				94091C0530A64B1300289E32 /* FirebaseFirestore in Frameworks */,
+				94091C1230A6A80200289E32 /* FirebaseAppCheck in Frameworks */,
+				94A16E1630B901DC009561D7 /* OnboardingKit in Frameworks */,
+				94091C1030A6A7FC00289E32 /* FirebaseAILogic in Frameworks */,
 			);
 		};
 /* End PBXFrameworksBuildPhase section */
 
 /* Begin PBXGroup section */
+		94091C0E30A6A7FC00289E32 /* Frameworks */ = {
+			isa = PBXGroup;
+			children = (
+			);
+			name = Frameworks;
+			sourceTree = "<group>";
+		};
 		948CC5D630951D950058D424 = {
 			isa = PBXGroup;
 			children = (
 				948CC5E130951D950058D424 /* RoamQuest */,
+				94091C0E30A6A7FC00289E32 /* Frameworks */,
 				948CC5E030951D950058D424 /* Products */,
 			);
 			sourceTree = "<group>";
@@ -60,6 +85,15 @@
 				948CC5E130951D950058D424 /* RoamQuest */,
 			);
 			name = RoamQuest;
+			packageProductDependencies = (
+				94091C0030A64B1300289E32 /* FirebaseAnalytics */,
+				94091C0230A64B1300289E32 /* FirebaseAuth */,
+				94091C0430A64B1300289E32 /* FirebaseFirestore */,
+				94091C0630A64B1300289E32 /* FirebaseStorage */,
+				94091C0F30A6A7FC00289E32 /* FirebaseAILogic */,
+				94091C1130A6A80200289E32 /* FirebaseAppCheck */,
+				94A16E1530B901DC009561D7 /* OnboardingKit */,
+			);
 			productName = RoamQuest;
 			productReference = 948CC5DF30951D950058D424 /* RoamQuest.app */;
 			productType = "com.apple.product-type.application";
@@ -72,7 +106,7 @@
 			attributes = {
 				BuildIndependentTargetsInParallel = 1;
 				LastSwiftUpdateCheck = 2700;
-				LastUpgradeCheck = 2700;
+				LastUpgradeCheck = 2720;
 				TargetAttributes = {
 					948CC5DE30951D950058D424 = {
 						CreatedOnToolsVersion = 27.0;
@@ -88,6 +122,10 @@
 			);
 			mainGroup = 948CC5D630951D950058D424;
 			minimizedProjectReferenceProxies = 1;
+			packageReferences = (
+				94091BFF30A64B1300289E32 /* XCRemoteSwiftPackageReference "firebase-ios-sdk" */,
+				94A16E1430B901DC009561D7 /* XCRemoteSwiftPackageReference "OnboardingKit" */,
+			);
 			preferredProjectObjectVersion = 77;
 			productRefGroup = 948CC5E030951D950058D424 /* Products */;
 			projectDirPath = "";
@@ -173,6 +211,7 @@
 				MTL_FAST_MATH = YES;
 				ONLY_ACTIVE_ARCH = YES;
 				SDKROOT = iphoneos;
+				STRING_CATALOG_GENERATE_SYMBOLS = YES;
 				SWIFT_ACTIVE_COMPILATION_CONDITIONS = "DEBUG $(inherited)";
 				SWIFT_OPTIMIZATION_LEVEL = "-Onone";
 			};
@@ -229,6 +268,7 @@
 				MTL_ENABLE_DEBUG_INFO = NO;
 				MTL_FAST_MATH = YES;
 				SDKROOT = iphoneos;
+				STRING_CATALOG_GENERATE_SYMBOLS = YES;
 				SWIFT_COMPILATION_MODE = wholemodule;
 				VALIDATE_PRODUCT = YES;
 			};
@@ -241,8 +281,10 @@
 				ASSETCATALOG_COMPILER_GLOBAL_ACCENT_COLOR_NAME = AccentColor;
 				CODE_SIGN_STYLE = Automatic;
 				CURRENT_PROJECT_VERSION = 1;
+				DEVELOPMENT_TEAM = WYKP27SCAG;
 				ENABLE_PREVIEWS = YES;
 				GENERATE_INFOPLIST_FILE = YES;
+				INFOPLIST_KEY_NSCameraUsageDescription = "RoamQuest uses your camera so you can capture photo evidence for quest checkpoints.";
 				INFOPLIST_KEY_NSLocationWhenInUseUsageDescription = "RoamQuest uses your location to discover nearby city quests, guide you along exploration routes, and detect when you reach checkpoints.";
 				INFOPLIST_KEY_UIApplicationSceneManifest_Generation = YES;
 				INFOPLIST_KEY_UIApplicationSupportsIndirectInputEvents = YES;
@@ -273,8 +315,10 @@
 				ASSETCATALOG_COMPILER_GLOBAL_ACCENT_COLOR_NAME = AccentColor;
 				CODE_SIGN_STYLE = Automatic;
 				CURRENT_PROJECT_VERSION = 1;
+				DEVELOPMENT_TEAM = WYKP27SCAG;
 				ENABLE_PREVIEWS = YES;
 				GENERATE_INFOPLIST_FILE = YES;
+				INFOPLIST_KEY_NSCameraUsageDescription = "RoamQuest uses your camera so you can capture photo evidence for quest checkpoints.";
 				INFOPLIST_KEY_NSLocationWhenInUseUsageDescription = "RoamQuest uses your location to discover nearby city quests, guide you along exploration routes, and detect when you reach checkpoints.";
 				INFOPLIST_KEY_UIApplicationSceneManifest_Generation = YES;
 				INFOPLIST_KEY_UIApplicationSupportsIndirectInputEvents = YES;
@@ -318,6 +362,63 @@
 			defaultConfigurationName = Release;
 		};
 /* End XCConfigurationList section */
+
+/* Begin XCRemoteSwiftPackageReference section */
+		94091BFF30A64B1300289E32 /* XCRemoteSwiftPackageReference "firebase-ios-sdk" */ = {
+			isa = XCRemoteSwiftPackageReference;
+			repositoryURL = "https://github.com/firebase/firebase-ios-sdk.git";
+			requirement = {
+				kind = upToNextMajorVersion;
+				minimumVersion = 13.1.1;
+			};
+		};
+		94A16E1430B901DC009561D7 /* XCRemoteSwiftPackageReference "OnboardingKit" */ = {
+			isa = XCRemoteSwiftPackageReference;
+			repositoryURL = "https://github.com/Kankoda/OnboardingKit.git";
+			requirement = {
+				kind = upToNextMajorVersion;
+				minimumVersion = 0.4.4;
+			};
+		};
+/* End XCRemoteSwiftPackageReference section */
+
+/* Begin XCSwiftPackageProductDependency section */
+		94091C0030A64B1300289E32 /* FirebaseAnalytics */ = {
+			isa = XCSwiftPackageProductDependency;
+			package = 94091BFF30A64B1300289E32 /* XCRemoteSwiftPackageReference "firebase-ios-sdk" */;
+			productName = FirebaseAnalytics;
+		};
+		94091C0230A64B1300289E32 /* FirebaseAuth */ = {
+			isa = XCSwiftPackageProductDependency;
+			package = 94091BFF30A64B1300289E32 /* XCRemoteSwiftPackageReference "firebase-ios-sdk" */;
+			productName = FirebaseAuth;
+		};
+		94091C0430A64B1300289E32 /* FirebaseFirestore */ = {
+			isa = XCSwiftPackageProductDependency;
+			package = 94091BFF30A64B1300289E32 /* XCRemoteSwiftPackageReference "firebase-ios-sdk" */;
+			productName = FirebaseFirestore;
+		};
+		94091C0630A64B1300289E32 /* FirebaseStorage */ = {
+			isa = XCSwiftPackageProductDependency;
+			package = 94091BFF30A64B1300289E32 /* XCRemoteSwiftPackageReference "firebase-ios-sdk" */;
+			productName = FirebaseStorage;
+		};
+		94091C0F30A6A7FC00289E32 /* FirebaseAILogic */ = {
+			isa = XCSwiftPackageProductDependency;
+			package = 94091BFF30A64B1300289E32 /* XCRemoteSwiftPackageReference "firebase-ios-sdk" */;
+			productName = FirebaseAILogic;
+		};
+		94091C1130A6A80200289E32 /* FirebaseAppCheck */ = {
+			isa = XCSwiftPackageProductDependency;
+			package = 94091BFF30A64B1300289E32 /* XCRemoteSwiftPackageReference "firebase-ios-sdk" */;
+			productName = FirebaseAppCheck;
+		};
+		94A16E1530B901DC009561D7 /* OnboardingKit */ = {
+			isa = XCSwiftPackageProductDependency;
+			package = 94A16E1430B901DC009561D7 /* XCRemoteSwiftPackageReference "OnboardingKit" */;
+			productName = OnboardingKit;
+		};
+/* End XCSwiftPackageProductDependency section */
 	};
 	rootObject = 948CC5D730951D950058D424 /* Project object */;
 	validationLevel = 1;

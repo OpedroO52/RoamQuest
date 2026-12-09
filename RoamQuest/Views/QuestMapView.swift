@@ -7,6 +7,8 @@
 
 import SwiftUI
 import MapKit
+import PhotosUI
+import UIKit
 
 struct QuestMapView: View {
     @Bindable var appState: AppState
@@ -146,29 +148,8 @@ struct QuestMapView: View {
                 VStack(spacing: 12) {
                     // Floating Map Controls
                     HStack {
-                        // Location Indicator / Switcher Pill
-                        Button {
-                            appState.isShowingLocationPicker = true
-                        } label: {
-                            HStack(spacing: 6) {
-                                Image(systemName: "mappin.and.ellipse")
-                                    .font(.caption2)
-                                Text(appState.locationManager.currentLocationName)
-                                    .font(.caption2)
-                                    .fontWeight(.bold)
-                                    .lineLimit(1)
-                                Image(systemName: "chevron.up")
-                                    .font(.system(size: 8, weight: .bold))
-                            }
-                            .foregroundStyle(.primary)
-                            .padding(.horizontal, 12)
-                            .padding(.vertical, 8)
-                            .background(.regularMaterial, in: Capsule())
-                            .shadow(color: .black.opacity(0.12), radius: 4)
-                        }
-                        
                         Spacer()
-                        
+
                         VStack(spacing: 8) {
                             // Focus on Quest Route & Checkpoints
                             if appState.activeQuestOnMap != nil {
@@ -216,10 +197,27 @@ struct QuestMapView: View {
                             walkingRoute: appState.currentActiveRoute,
                             distanceString: appState.locationManager.formattedDistance(to: target.coordinate),
                             isWithinCheckInRange: appState.locationManager.isNearCheckpoint(target.coordinate),
+                            isUploadingPhotoEvidence: appState.isUploadingPhotoEvidence,
+                            photoEvidenceError: appState.photoEvidenceError,
+                            isOnlineFeaturesUnlocked: appState.accountService.isRegisteredUser,
+                            onSignIn: {
+                                appState.isShowingAccountManager = true
+                            },
+                            onMoveToCheckpointForDemo: {
+                                appState.moveToActiveCheckpointForDemo()
+                            },
                             onCheckIn: {
                                 withAnimation(.spring) {
                                     appState.checkInCurrentCheckpoint()
                                 }
+                            },
+                            onPhotoSelected: { imageData in
+                                Task {
+                                    await appState.submitPhotoEvidence(imageData, for: target)
+                                }
+                            },
+                            onCompleteBonusRequirement: { kind, answer in
+                                appState.completeBonusRequirement(kind, for: target, answer: answer)
                             }
                         )
                         .transition(.move(edge: .bottom).combined(with: .opacity))
@@ -252,19 +250,6 @@ struct QuestMapView: View {
             .navigationTitle("City Map")
             .navigationBarTitleDisplayMode(.inline)
             .toolbar {
-                ToolbarItem(placement: .topBarLeading) {
-                    Button {
-                        appState.returnToInitialScreen()
-                    } label: {
-                        HStack(spacing: 4) {
-                            Image(systemName: "arrow.left")
-                            Text("Welcome")
-                                .font(.subheadline)
-                        }
-                        .foregroundStyle(.orange)
-                    }
-                }
-                
                 ToolbarItem(placement: .topBarTrailing) {
                     Button {
                         appState.isShowingLocationPicker = true
@@ -458,7 +443,14 @@ struct ActiveCheckpointHUD: View {
     let walkingRoute: RouteCalculationResult?
     let distanceString: String
     let isWithinCheckInRange: Bool
+    let isUploadingPhotoEvidence: Bool
+    let photoEvidenceError: String?
+    let isOnlineFeaturesUnlocked: Bool
+    var onSignIn: () -> Void
+    var onMoveToCheckpointForDemo: () -> Void
     var onCheckIn: () -> Void
+    var onPhotoSelected: (Data) -> Void
+    var onCompleteBonusRequirement: (QuestRequirementKind, String?) -> Bool
     
     var body: some View {
         VStack(alignment: .leading, spacing: 12) {
@@ -507,11 +499,42 @@ struct ActiveCheckpointHUD: View {
                 .foregroundStyle(.secondary)
                 .lineLimit(2)
 
-            CheckpointBonusChallenges(requirements: targetStep.requirements)
+            if isOnlineFeaturesUnlocked {
+                CheckpointBonusChallenges(requirements: targetStep.requirements)
+
+                PhotoEvidenceChallenge(
+                    isAvailable: targetStep.requirements.contains(where: { $0.kind == .photo }),
+                    isComplete: targetStep.completedBonusRequirements.contains(.photo),
+                    isUploading: isUploadingPhotoEvidence,
+                    errorMessage: photoEvidenceError,
+                    onPhotoSelected: onPhotoSelected
+                )
+
+                InteractiveBonusChallenges(
+                    requirements: targetStep.requirements,
+                    completedRequirementKinds: targetStep.completedBonusRequirements,
+                    onComplete: onCompleteBonusRequirement
+                )
+            } else if targetStep.requirements.contains(where: { !$0.isRequired }) {
+                CheckpointSignInGate(onSignIn: onSignIn)
+            }
             
             Text(isWithinCheckInRange ? "You are close enough to check in." : "Move within 40 m to check in.")
                 .font(.caption)
                 .foregroundStyle(isWithinCheckInRange ? .green : .secondary)
+
+            #if targetEnvironment(simulator)
+            Button(action: onMoveToCheckpointForDemo) {
+                Label("Demo: move to this checkpoint", systemImage: "location.fill")
+                    .font(.caption)
+                    .fontWeight(.semibold)
+                    .foregroundStyle(.blue)
+                    .frame(maxWidth: .infinity)
+                    .padding(.vertical, 9)
+                    .background(Color.blue.opacity(0.12), in: RoundedRectangle(cornerRadius: 10))
+            }
+            .accessibilityHint("Moves the simulator location to the current checkpoint")
+            #endif
 
             // Action button: Check In
             Button(action: onCheckIn) {
@@ -542,6 +565,213 @@ struct ActiveCheckpointHUD: View {
         .clipShape(RoundedRectangle(cornerRadius: 20))
         .shadow(color: .black.opacity(0.15), radius: 10, x: 0, y: 5)
         .padding(.horizontal)
+    }
+}
+
+struct CheckpointSignInGate: View {
+    let onSignIn: () -> Void
+
+    var body: some View {
+        HStack(spacing: 10) {
+            Image(systemName: "lock.fill")
+                .foregroundStyle(.orange)
+            Text("Log in to unlock photo, quiz and observation bonuses.")
+                .font(.caption)
+                .foregroundStyle(.secondary)
+            Spacer()
+            Button("Log in", action: onSignIn)
+                .font(.caption)
+                .fontWeight(.bold)
+                .buttonStyle(.bordered)
+                .tint(.orange)
+        }
+        .padding(10)
+        .background(Color.orange.opacity(0.08), in: RoundedRectangle(cornerRadius: 12))
+    }
+}
+
+struct PhotoEvidenceChallenge: View {
+    let isAvailable: Bool
+    let isComplete: Bool
+    let isUploading: Bool
+    let errorMessage: String?
+    let onPhotoSelected: (Data) -> Void
+
+    @State private var selectedPhoto: PhotosPickerItem?
+    @State private var isShowingCamera = false
+    @State private var isShowingCameraUnavailableAlert = false
+
+    var body: some View {
+        if isAvailable {
+            VStack(alignment: .leading, spacing: 8) {
+                if isComplete {
+                    Label("Photo evidence uploaded", systemImage: "checkmark.seal.fill")
+                        .font(.caption)
+                        .fontWeight(.semibold)
+                        .foregroundStyle(.green)
+                } else {
+                    HStack(spacing: 12) {
+                        PhotosPicker(selection: $selectedPhoto, matching: .images) {
+                            Label(
+                                isUploading ? "Uploading photo..." : "Choose from library",
+                                systemImage: "photo.on.rectangle"
+                            )
+                            .font(.caption)
+                            .fontWeight(.semibold)
+                            .foregroundStyle(.purple)
+                        }
+                        .disabled(isUploading)
+
+                        Button {
+                            if UIImagePickerController.isSourceTypeAvailable(.camera) {
+                                isShowingCamera = true
+                            } else {
+                                isShowingCameraUnavailableAlert = true
+                            }
+                        } label: {
+                            Label("Take photo", systemImage: "camera.fill")
+                                .font(.caption)
+                                .fontWeight(.semibold)
+                                .foregroundStyle(.purple)
+                        }
+                        .disabled(isUploading)
+                    }
+
+                    #if targetEnvironment(simulator)
+                    Text("Simulator demo: drag a JPG or PNG into the Simulator first, then choose it from the library.")
+                        .font(.caption2)
+                        .foregroundStyle(.secondary)
+                    #endif
+                }
+
+                if let errorMessage {
+                    Text(errorMessage)
+                        .font(.caption2)
+                        .foregroundStyle(.red)
+                }
+            }
+            .onChange(of: selectedPhoto) { _, newItem in
+                guard let newItem else { return }
+
+                Task {
+                    if let imageData = try? await newItem.loadTransferable(type: Data.self) {
+                        onPhotoSelected(imageData)
+                    }
+                }
+            }
+            .sheet(isPresented: $isShowingCamera) {
+                CameraPhotoPicker { imageData in
+                    onPhotoSelected(imageData)
+                }
+                .ignoresSafeArea()
+            }
+            .alert("Camera unavailable", isPresented: $isShowingCameraUnavailableAlert) {
+                Button("OK", role: .cancel) {}
+            } message: {
+                Text("Camera capture is available on an iPhone or iPad. For this simulator demo, choose an image from the library instead.")
+            }
+        }
+    }
+}
+
+struct CameraPhotoPicker: UIViewControllerRepresentable {
+    let onImageCaptured: (Data) -> Void
+    @Environment(\.dismiss) private var dismiss
+
+    func makeCoordinator() -> Coordinator {
+        Coordinator(onImageCaptured: onImageCaptured, dismiss: dismiss)
+    }
+
+    func makeUIViewController(context: Context) -> UIImagePickerController {
+        let picker = UIImagePickerController()
+        picker.sourceType = .camera
+        picker.cameraCaptureMode = .photo
+        picker.delegate = context.coordinator
+        return picker
+    }
+
+    func updateUIViewController(_ uiViewController: UIImagePickerController, context: Context) {}
+
+    final class Coordinator: NSObject, UIImagePickerControllerDelegate, UINavigationControllerDelegate {
+        private let onImageCaptured: (Data) -> Void
+        private let dismiss: DismissAction
+
+        init(onImageCaptured: @escaping (Data) -> Void, dismiss: DismissAction) {
+            self.onImageCaptured = onImageCaptured
+            self.dismiss = dismiss
+        }
+
+        func imagePickerController(
+            _ picker: UIImagePickerController,
+            didFinishPickingMediaWithInfo info: [UIImagePickerController.InfoKey: Any]
+        ) {
+            if let image = info[.originalImage] as? UIImage,
+               let imageData = image.jpegData(compressionQuality: 0.85) {
+                onImageCaptured(imageData)
+            }
+            dismiss()
+        }
+
+        func imagePickerControllerDidCancel(_ picker: UIImagePickerController) {
+            dismiss()
+        }
+    }
+}
+
+struct InteractiveBonusChallenges: View {
+    let requirements: [QuestRequirement]
+    let completedRequirementKinds: Set<QuestRequirementKind>
+    let onComplete: (QuestRequirementKind, String?) -> Bool
+
+    @State private var quizAnswer = ""
+    @State private var isQuizAnswerIncorrect = false
+
+    var body: some View {
+        ForEach(requirements.filter { $0.kind == .observation || $0.kind == .quiz }) { requirement in
+            if completedRequirementKinds.contains(requirement.kind) {
+                Label("\(requirement.title) completed", systemImage: "checkmark.seal.fill")
+                    .font(.caption)
+                    .fontWeight(.semibold)
+                    .foregroundStyle(.green)
+            } else if requirement.kind == .observation {
+                Button {
+                    _ = onComplete(.observation, nil)
+                } label: {
+                    Label("Confirm observation • +\(requirement.bonusXP) XP", systemImage: "eye.fill")
+                        .font(.caption)
+                        .fontWeight(.semibold)
+                        .foregroundStyle(.purple)
+                }
+            } else if requirement.kind == .quiz {
+                VStack(alignment: .leading, spacing: 6) {
+                    if let quizPrompt = requirement.quizPrompt {
+                        Text(quizPrompt)
+                            .font(.caption)
+                            .foregroundStyle(.secondary)
+                    }
+
+                    HStack(spacing: 8) {
+                        TextField("Your answer", text: $quizAnswer)
+                            .textInputAutocapitalization(.words)
+                            .textFieldStyle(.roundedBorder)
+
+                        Button("Submit") {
+                            isQuizAnswerIncorrect = !onComplete(.quiz, quizAnswer)
+                        }
+                        .font(.caption)
+                        .fontWeight(.bold)
+                        .buttonStyle(.borderedProminent)
+                        .tint(.purple)
+                    }
+
+                    if isQuizAnswerIncorrect {
+                        Text("That answer is not quite right. Try again.")
+                            .font(.caption2)
+                            .foregroundStyle(.red)
+                    }
+                }
+            }
+        }
     }
 }
 
