@@ -35,11 +35,16 @@ struct WelcomeView: View {
                 WelcomeHero()
                 Spacer()
                 WelcomeEntryActions(
+                    isSignedIn: appState.accountService.isRegisteredUser,
+                    email: appState.accountService.email,
                     onGuestEntry: {
                         appState.enterAsGuest()
                     },
                     onAccountEntry: {
                         isShowingAccountManager = true
+                    },
+                    onEnterApp: {
+                        appState.enterApp(to: .quests)
                     }
                 )
                 .padding(.horizontal, 24)
@@ -115,40 +120,60 @@ struct WelcomeFeature: View {
 }
 
 struct WelcomeEntryActions: View {
+    let isSignedIn: Bool
+    let email: String?
     let onGuestEntry: () -> Void
     let onAccountEntry: () -> Void
+    let onEnterApp: () -> Void
 
     var body: some View {
         VStack(spacing: 12) {
-            Button(action: onAccountEntry) {
-                Label("Log in or create account", systemImage: "person.crop.circle.fill")
-                    .font(.headline)
-                    .fontWeight(.bold)
-                    .foregroundStyle(.white)
-                    .frame(maxWidth: .infinity)
-                    .padding(.vertical, 16)
-                    .background(Color.orange, in: RoundedRectangle(cornerRadius: 16, style: .continuous))
-            }
-
-            Button(action: onGuestEntry) {
-                Text("Continue as guest")
-                    .font(.subheadline)
+            if isSignedIn {
+                Label(email ?? "Signed in", systemImage: "checkmark.shield.fill")
+                    .font(.caption)
                     .fontWeight(.semibold)
-                    .foregroundStyle(.white)
-                    .frame(maxWidth: .infinity)
-                    .padding(.vertical, 15)
-                    .background(.white.opacity(0.10), in: RoundedRectangle(cornerRadius: 16, style: .continuous))
-                    .overlay {
-                        RoundedRectangle(cornerRadius: 16, style: .continuous)
-                            .stroke(.white.opacity(0.18), lineWidth: 1)
-                    }
-            }
+                    .foregroundStyle(.white.opacity(0.75))
 
-            Text("Guest progress stays on this device. Create an account to keep your public explorer identity.")
-                .font(.caption2)
-                .foregroundStyle(.white.opacity(0.55))
-                .multilineTextAlignment(.center)
-                .padding(.top, 2)
+                Button(action: onEnterApp) {
+                    Label("Enter RoamQuest", systemImage: "arrow.right.circle.fill")
+                        .font(.headline)
+                        .fontWeight(.bold)
+                        .foregroundStyle(.white)
+                        .frame(maxWidth: .infinity)
+                        .padding(.vertical, 16)
+                        .background(Color.orange, in: RoundedRectangle(cornerRadius: 16, style: .continuous))
+                }
+            } else {
+                Button(action: onAccountEntry) {
+                    Label("Log in or create account", systemImage: "person.crop.circle.fill")
+                        .font(.headline)
+                        .fontWeight(.bold)
+                        .foregroundStyle(.white)
+                        .frame(maxWidth: .infinity)
+                        .padding(.vertical, 16)
+                        .background(Color.orange, in: RoundedRectangle(cornerRadius: 16, style: .continuous))
+                }
+
+                Button(action: onGuestEntry) {
+                    Text("Continue as guest")
+                        .font(.subheadline)
+                        .fontWeight(.semibold)
+                        .foregroundStyle(.white)
+                        .frame(maxWidth: .infinity)
+                        .padding(.vertical, 15)
+                        .background(.white.opacity(0.10), in: RoundedRectangle(cornerRadius: 16, style: .continuous))
+                        .overlay {
+                            RoundedRectangle(cornerRadius: 16, style: .continuous)
+                                .stroke(.white.opacity(0.18), lineWidth: 1)
+                        }
+                }
+
+                Text("Guest progress stays on this device. Create an account to keep your public explorer identity.")
+                    .font(.caption2)
+                    .foregroundStyle(.white.opacity(0.55))
+                    .multilineTextAlignment(.center)
+                    .padding(.top, 2)
+            }
         }
     }
 }

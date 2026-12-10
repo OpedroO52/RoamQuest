@@ -63,17 +63,73 @@ enum OpenRouterQuestService {
             throw GenerationError.missingAPIKey
         }
 
-        let checkpointCount = 2 + ((generationNumber - 1) % 4)
+        // A free model can cut off a large response. Generate and validate one compact
+        // quest per request, then offer the explorer three independently verified choices.
+        var quests: [Quest] = []
+        var attempts = 0
+        let maximumAttempts = 6
+
+        while quests.count < 3 && attempts < maximumAttempts {
+            let variation = generationNumber + attempts
+            attempts += 1
+
+            guard let quest = try await generateSingleNearbyQuest(
+                apiKey: apiKey,
+                at: coordinate,
+                locationName: locationName,
+                cityName: cityName,
+                category: category,
+                variation: variation,
+                excluding: quests
+            ) else {
+                continue
+            }
+
+            guard isDistinct(quest, from: quests),
+                  await hasPracticalWalkingRoute(for: quest, from: coordinate) else {
+                continue
+            }
+
+            quests.append(quest)
+        }
+
+        guard quests.count == 3 else {
+            throw GenerationError.serviceFailure(
+                "The AI returned quests, but fewer than three could be verified in Apple Maps. Please try again."
+            )
+        }
+
+        return quests
+    }
+
+    private static func generateSingleNearbyQuest(
+        apiKey: String,
+        at coordinate: CLLocationCoordinate2D,
+        locationName: String,
+        cityName: String,
+        category: QuestCategory,
+        variation: Int,
+        excluding existingQuests: [Quest]
+    ) async throws -> Quest? {
+        let checkpointCount = 2 + ((variation - 1) % 4)
+        let excludedLandmarks = existingQuests
+            .flatMap(\.steps)
+            .map(\.locationName)
+            .joined(separator: ", ")
+        let exclusionInstruction = excludedLandmarks.isEmpty
+            ? ""
+            : "Do not reuse these previously accepted landmarks: \(excludedLandmarks)."
         let prompt = """
-        Create exactly three distinct compact walking quests as JSON so the explorer can choose one.
+        Create exactly one compact walking quest as JSON.
 
         Near: \(locationName), \(cityName) (\(coordinate.latitude), \(coordinate.longitude))
-        Theme: \(category == .all ? "varied" : category.rawValue); variation \(generationNumber). Give the three quests different landmarks and titles, while keeping all of them close to this location.
-        Every quest must use exactly \(checkpointCount) real, publicly accessible checkpoints. The first must be within 2 km and every next checkpoint must be an easy walk from the previous one. Use precise, searchable place names only. For every step provide the real latitude and longitude of that named place. If the theme asks for a museum, the place itself must be a museum, never a city centre, district or generic pin.
+        Theme: \(category == .all ? "varied" : category.rawValue); variation \(variation). Use a different title and landmarks from common tourist routes.
+        \(exclusionInstruction)
+        Use exactly \(checkpointCount) real, publicly accessible checkpoints. The first must be within 2 km of the starting coordinate and every next checkpoint must be an easy walk from the previous one. Use precise, searchable place names only. For every step provide the real latitude and longitude of that named place. If the theme asks for a museum, the place itself must be a museum, never a city centre, district or generic pin.
 
-        Return exactly:
-        {"quests":[{"title":"string","tagline":"string","summary":"string","difficulty":"Easy","estimatedMinutes":40,"distanceMeters":900,"rewardXP":200,"badgeReward":"string","steps":[{"title":"string","locationName":"precise real place","latitude":38.0,"longitude":-9.0,"clueDescription":"short clue","category":"museum or precise place type","estimatedVisitTime":"10 mins"}]},{"title":"string","tagline":"string","summary":"string","difficulty":"Moderate","estimatedMinutes":40,"distanceMeters":900,"rewardXP":200,"badgeReward":"string","steps":[{"title":"string","locationName":"precise real place","latitude":38.0,"longitude":-9.0,"clueDescription":"short clue","category":"precise place type","estimatedVisitTime":"10 mins"}]},{"title":"string","tagline":"string","summary":"string","difficulty":"Easy","estimatedMinutes":40,"distanceMeters":900,"rewardXP":200,"badgeReward":"string","steps":[{"title":"string","locationName":"precise real place","latitude":38.0,"longitude":-9.0,"clueDescription":"short clue","category":"precise place type","estimatedVisitTime":"10 mins"}]}]}
-        Each steps array must contain exactly \(checkpointCount) items.
+        Return exactly this JSON object, with no markdown:
+        {"quest":{"title":"string","tagline":"string","summary":"string","difficulty":"Easy","estimatedMinutes":40,"distanceMeters":900,"rewardXP":200,"badgeReward":"string","steps":[{"title":"string","locationName":"precise real place","latitude":38.0,"longitude":-9.0,"clueDescription":"short clue","category":"precise place type","estimatedVisitTime":"10 mins"}]}}
+        The steps array must contain exactly \(checkpointCount) items.
         """
 
         var request = URLRequest(url: URL(string: "https://openrouter.ai/api/v1/chat/completions")!)
@@ -121,33 +177,41 @@ enum OpenRouterQuestService {
         }
 
         let decoded = try decodeQuests(from: text)
-        var candidates: [Quest] = []
-
-        for generatedQuest in decoded.quests {
-            if let quest = await makeQuest(
-                from: generatedQuest,
-                near: coordinate,
-                cityName: cityName,
-                requestedCategory: category
-            ) {
-                candidates.append(quest)
-            }
+        guard let generatedQuest = decoded.quests.first else {
+            throw GenerationError.invalidResponse
         }
 
-        var walkableQuests: [Quest] = []
-        for candidate in candidates {
-            if await hasPracticalWalkingRoute(for: candidate, from: coordinate) {
-                walkableQuests.append(candidate)
-            }
-        }
+        return await makeQuest(
+            from: generatedQuest,
+            near: coordinate,
+            cityName: cityName,
+            requestedCategory: category
+        )
+    }
 
-        guard walkableQuests.count >= 3 else {
-            throw GenerationError.serviceFailure(
-                "The AI could not verify three practical walking quests. Please try again."
-            )
-        }
+    private static func isDistinct(_ quest: Quest, from existingQuests: [Quest]) -> Bool {
+        let title = normalizedIdentifier(quest.title)
+        let checkpoints = Set(quest.steps.map { normalizedIdentifier($0.locationName) })
 
-        return Array(walkableQuests.prefix(3))
+        return existingQuests.allSatisfy { existingQuest in
+            let existingTitle = normalizedIdentifier(existingQuest.title)
+            guard title != existingTitle else { return false }
+
+            let existingCheckpoints = Set(existingQuest.steps.map { normalizedIdentifier($0.locationName) })
+            guard !checkpoints.isEmpty, !existingCheckpoints.isEmpty else { return false }
+
+            let sharedCheckpointCount = checkpoints.intersection(existingCheckpoints).count
+            let overlap = Double(sharedCheckpointCount) / Double(max(checkpoints.count, existingCheckpoints.count))
+            return overlap < 0.75
+        }
+    }
+
+    private static func normalizedIdentifier(_ value: String) -> String {
+        value
+            .folding(options: [.caseInsensitive, .diacriticInsensitive], locale: .current)
+            .components(separatedBy: CharacterSet.alphanumerics.inverted)
+            .filter { !$0.isEmpty }
+            .joined(separator: " ")
     }
 
     private static func hasPracticalWalkingRoute(
@@ -191,7 +255,13 @@ enum OpenRouterQuestService {
             throw GenerationError.invalidResponse
         }
 
-        return try JSONDecoder().decode(GeneratedQuestResponse.self, from: data)
+        do {
+            return try JSONDecoder().decode(GeneratedQuestResponse.self, from: data)
+        } catch {
+            throw GenerationError.serviceFailure(
+                "OpenRouter returned JSON, but it did not include a readable quest. \(error.localizedDescription)"
+            )
+        }
     }
 
     private static func makeQuest(
@@ -437,6 +507,20 @@ private struct OpenRouterServiceError: Decodable {
 
 private struct GeneratedQuestResponse: Decodable {
     let quests: [GeneratedQuest]
+
+    private enum CodingKeys: String, CodingKey {
+        case quest
+        case quests
+    }
+
+    init(from decoder: Decoder) throws {
+        let container = try decoder.container(keyedBy: CodingKeys.self)
+        if let quest = try? container.decode(GeneratedQuest.self, forKey: .quest) {
+            quests = [quest]
+        } else {
+            quests = try container.decode([GeneratedQuest].self, forKey: .quests)
+        }
+    }
 }
 
 private struct GeneratedQuest: Decodable {
@@ -449,6 +533,23 @@ private struct GeneratedQuest: Decodable {
     let rewardXP: Int
     let badgeReward: String
     let steps: [GeneratedQuestStep]
+
+    private enum CodingKeys: String, CodingKey {
+        case title, tagline, summary, difficulty, estimatedMinutes, distanceMeters, rewardXP, badgeReward, steps
+    }
+
+    init(from decoder: Decoder) throws {
+        let container = try decoder.container(keyedBy: CodingKeys.self)
+        title = container.string(forKey: .title)
+        tagline = container.string(forKey: .tagline)
+        summary = container.string(forKey: .summary)
+        difficulty = container.string(forKey: .difficulty)
+        estimatedMinutes = container.integer(forKey: .estimatedMinutes)
+        distanceMeters = container.integer(forKey: .distanceMeters)
+        rewardXP = container.integer(forKey: .rewardXP)
+        badgeReward = container.string(forKey: .badgeReward)
+        steps = (try? container.decode([GeneratedQuestStep].self, forKey: .steps)) ?? []
+    }
 }
 
 private struct GeneratedQuestStep: Decodable {
@@ -460,6 +561,21 @@ private struct GeneratedQuestStep: Decodable {
     let category: String
     let estimatedVisitTime: String
 
+    private enum CodingKeys: String, CodingKey {
+        case title, locationName, latitude, longitude, clueDescription, category, estimatedVisitTime
+    }
+
+    init(from decoder: Decoder) throws {
+        let container = try decoder.container(keyedBy: CodingKeys.self)
+        title = container.string(forKey: .title)
+        locationName = container.string(forKey: .locationName)
+        latitude = container.double(forKey: .latitude)
+        longitude = container.double(forKey: .longitude)
+        clueDescription = container.string(forKey: .clueDescription)
+        category = container.string(forKey: .category)
+        estimatedVisitTime = container.string(forKey: .estimatedVisitTime)
+    }
+
     var suggestedCoordinate: CLLocationCoordinate2D? {
         guard let latitude, let longitude,
               (-90...90).contains(latitude),
@@ -468,6 +584,48 @@ private struct GeneratedQuestStep: Decodable {
             return nil
         }
         return CLLocationCoordinate2D(latitude: latitude, longitude: longitude)
+    }
+}
+
+private extension KeyedDecodingContainer {
+    func string(forKey key: Key) -> String {
+        if let value = try? decode(String.self, forKey: key) {
+            return value.trimmingCharacters(in: .whitespacesAndNewlines)
+        }
+        if let value = try? decode(Int.self, forKey: key) {
+            return String(value)
+        }
+        if let value = try? decode(Double.self, forKey: key) {
+            return String(value)
+        }
+        return ""
+    }
+
+    func integer(forKey key: Key) -> Int {
+        if let value = try? decode(Int.self, forKey: key) {
+            return value
+        }
+        if let value = try? decode(Double.self, forKey: key) {
+            return Int(value)
+        }
+        if let value = try? decode(String.self, forKey: key) {
+            let digits = value.filter { $0.isNumber || $0 == "-" }
+            return Int(digits) ?? 0
+        }
+        return 0
+    }
+
+    func double(forKey key: Key) -> Double? {
+        if let value = try? decode(Double.self, forKey: key) {
+            return value
+        }
+        if let value = try? decode(Int.self, forKey: key) {
+            return Double(value)
+        }
+        if let value = try? decode(String.self, forKey: key) {
+            return Double(value.trimmingCharacters(in: .whitespacesAndNewlines))
+        }
+        return nil
     }
 }
 

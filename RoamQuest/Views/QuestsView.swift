@@ -300,16 +300,6 @@ struct QuestsView: View {
             } message: {
                 Text(appState.aiGenerationMessage ?? "")
             }
-            .toolbar {
-                ToolbarItem(placement: .topBarTrailing) {
-                    Button {
-                        appState.isShowingLocationPicker = true
-                    } label: {
-                        Image(systemName: "location.circle")
-                            .foregroundStyle(.orange)
-                    }
-                }
-            }
         }
     }
 }

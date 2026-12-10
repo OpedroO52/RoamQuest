@@ -90,12 +90,21 @@ final class FirebaseAccountService {
             return "An account already uses this email address."
         case .weakPassword:
             return "Choose a stronger password with at least 6 characters."
-        case .wrongPassword, .invalidCredential:
+        case .wrongPassword, .invalidCredential, .userNotFound:
             return "The email or password is incorrect."
         case .operationNotAllowed:
             return "Email/password sign-in is not enabled in Firebase yet."
+        case .userDisabled:
+            return "This account has been disabled."
+        case .networkError:
+            return "Check your Internet connection and try again."
+        case .tooManyRequests:
+            return "Too many attempts. Please wait a moment before trying again."
         default:
-            return "We could not complete your request. Please try again."
+            let message = (error as NSError).localizedDescription
+            return message.isEmpty
+                ? "We could not complete your request. Please try again."
+                : message
         }
     }
 }
