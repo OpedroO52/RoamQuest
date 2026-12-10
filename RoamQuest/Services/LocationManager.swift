@@ -107,6 +107,8 @@ final class LocationManager: NSObject, CLLocationManagerDelegate {
     
     var customLocationTitle: String? = nil
     var currentCityName: String = "Lisbon, Portugal"
+    /// Full place context sent to the quest generator to disambiguate small localities.
+    var currentLocationContext: String = "Lisbon, Portugal"
     
     /// Incremented on every location change to trigger reactive SwiftUI updates
     var locationRevision: Int = 0
@@ -171,6 +173,7 @@ final class LocationManager: NSObject, CLLocationManagerDelegate {
         activePreset = preset
         customLocationTitle = preset.name
         currentCityName = preset.cityName
+        currentLocationContext = "\(preset.name), \(preset.cityName)"
         simulatedCoordinate = preset.coordinate
         locationRevision += 1
         onLocationChanged?(preset.coordinate)
@@ -180,8 +183,11 @@ final class LocationManager: NSObject, CLLocationManagerDelegate {
         activePreset = nil
         customLocationTitle = title
         
-        // Immediately and synchronously update currentCityName to prevent stale city names
+        // Immediately update the context so generation never waits for reverse geocoding.
         currentCityName = subtitle.isEmpty ? title : subtitle
+        currentLocationContext = [title, subtitle]
+            .filter { !$0.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty }
+            .joined(separator: ", ")
         simulatedCoordinate = coordinate
         locationRevision += 1
         onLocationChanged?(coordinate)
@@ -208,23 +214,34 @@ final class LocationManager: NSObject, CLLocationManagerDelegate {
         // Fast-path for Leiria to prevent incorrect geocoder results in simulator
         if coordinate.latitude > 39.70 && coordinate.latitude < 39.80 && coordinate.longitude > -8.85 && coordinate.longitude < -8.75 {
             self.currentCityName = "Leiria, Portugal"
+            let locality = self.currentLocationName
+            self.currentLocationContext = "\(locality), Leiria, Portugal"
             return
         }
         
         let location = CLLocation(latitude: coordinate.latitude, longitude: coordinate.longitude)
         guard let request = MKReverseGeocodingRequest(location: location) else {
             currentCityName = fallbackSubtitle
+            currentLocationContext = fallbackSubtitle
             return
         }
 
         request.getMapItems { [weak self] mapItems, _ in
             guard let self = self else { return }
-            if let address = mapItems?.first?.addressRepresentations,
-               let city = address.cityWithContext ?? address.cityName,
-               !city.isEmpty {
-                self.currentCityName = city
-            } else if !fallbackSubtitle.isEmpty {
+            if let address = mapItems?.first?.addressRepresentations {
+                if let city = address.cityWithContext ?? address.cityName, !city.isEmpty {
+                    self.currentCityName = city
+                }
+                if let fullAddress = address.fullAddress(includingRegion: true, singleLine: true),
+                   !fullAddress.isEmpty {
+                    self.currentLocationContext = fullAddress
+                    return
+                }
+            }
+
+            if !fallbackSubtitle.isEmpty {
                 self.currentCityName = fallbackSubtitle
+                self.currentLocationContext = fallbackSubtitle
             }
         }
     }

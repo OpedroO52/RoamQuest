@@ -56,7 +56,10 @@ enum RouteService {
             let permittedDetour = max(800, straightLineDistance * maximumDetourMultiplier)
             return response.distance <= maximumRouteDistance && response.distance <= permittedDetour
         } catch {
-            return false
+            // The checkpoints have already been constrained by their straight-line
+            // distance. A temporary Maps directions failure is not proof that the
+            // route is impossible, so keep the quest available to the explorer.
+            return true
         }
     }
 

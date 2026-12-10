@@ -400,7 +400,7 @@ struct RecommendedQuestCard: View {
                 RoundedRectangle(cornerRadius: 16)
                     .fill(
                         LinearGradient(
-                            colors: quest.isAIGenerated ? [Color.indigo, Color.purple] : [Color.orange.opacity(0.85), Color.pink.opacity(0.8)],
+                            colors: [Color.indigo, Color.purple],
                             startPoint: .topLeading,
                             endPoint: .bottomTrailing
                         )
@@ -413,15 +413,6 @@ struct RecommendedQuestCard: View {
                                     .font(.title2)
                                     .foregroundStyle(.white)
                                 Spacer()
-                                if quest.isAIGenerated {
-                                    Text("✨ AI")
-                                        .font(.caption2)
-                                        .fontWeight(.black)
-                                        .foregroundStyle(.yellow)
-                                        .padding(.horizontal, 8)
-                                        .padding(.vertical, 4)
-                                        .background(.ultraThinMaterial, in: Capsule())
-                                }
                                 Text("+\(quest.rewardXP) XP")
                                     .font(.caption2)
                                     .fontWeight(.bold)
@@ -493,24 +484,15 @@ struct NearbyQuestRow: View {
                 HStack(spacing: 14) {
                     ZStack {
                         RoundedRectangle(cornerRadius: 14)
-                            .fill(quest.isAIGenerated ? Color.purple.opacity(0.15) : Color.orange.opacity(0.12))
+                            .fill(Color.purple.opacity(0.15))
                             .frame(width: 52, height: 52)
                         Image(systemName: quest.category.iconName)
                             .font(.title3)
-                            .foregroundStyle(quest.isAIGenerated ? .purple : .orange)
+                            .foregroundStyle(.purple)
                     }
 
                     VStack(alignment: .leading, spacing: 4) {
                         HStack(spacing: 6) {
-                            if quest.isAIGenerated {
-                                Text("✨ AI")
-                                    .font(.system(size: 9, weight: .black))
-                                    .foregroundStyle(.purple)
-                                    .padding(.horizontal, 6)
-                                    .padding(.vertical, 2)
-                                    .background(Color.purple.opacity(0.12), in: Capsule())
-                            }
-
                             if quest.isCompleted {
                                 Label("Completed", systemImage: "checkmark.seal.fill")
                                     .font(.system(size: 9, weight: .black))

@@ -137,36 +137,29 @@ final class AppState {
         let coordinate = locationManager.currentCoordinate
         let locationName = locationManager.currentLocationName
         let cityName = locationManager.currentCityName
+        let locationContext = locationManager.currentLocationContext
 
         do {
-            let generated: [Quest]
-            do {
-                generated = try await OpenRouterQuestService.generateNearbyQuests(
-                    at: coordinate,
-                    locationName: locationName,
-                    cityName: cityName,
-                    category: category,
-                    generationNumber: questGenerationNumber
-                )
-            } catch {
-                // A free model can occasionally return one invalid place. Retry once with
-                // a fresh variation before presenting an error to the explorer.
-                generated = try await OpenRouterQuestService.generateNearbyQuests(
-                    at: coordinate,
-                    locationName: locationName,
-                    cityName: cityName,
-                    category: category,
-                    generationNumber: questGenerationNumber + 100
-                )
-            }
+            let generated = try await OpenRouterQuestService.generateNearbyQuests(
+                at: coordinate,
+                locationName: locationName,
+                cityName: cityName,
+                locationContext: locationContext,
+                category: category,
+                generationNumber: questGenerationNumber,
+                onQuestAccepted: { [weak self] quest in
+                    guard let self, self.questGenerationRequestID == requestID else { return }
+
+                    // A valid quest is immediately available while more options are verified.
+                    self.allQuests.insert(quest, at: 0)
+                    self.persistState()
+                    self.aiGenerationMessage = "New AI quest ready. Generating more options in the background."
+                }
+            )
 
             guard !Task.isCancelled, questGenerationRequestID == requestID else {
                 return
             }
-
-            // Keep prior suggestions so every tap expands the available quest list.
-            allQuests.insert(contentsOf: generated, at: 0)
-            persistState()
 
             var publishedCount = 0
             for quest in generated {
@@ -174,13 +167,17 @@ final class AppState {
                     try await questCatalogService.publish(quest)
                     publishedCount += 1
                 } catch {
-                    // The quests remain usable locally even if the shared catalogue is temporarily unavailable.
+                    // The quest is already available locally if the shared catalogue is unavailable.
                 }
             }
 
-            aiGenerationMessage = publishedCount == generated.count
-                ? "Created \(generated.count) new community quests. Choose one to start."
-                : "Created \(generated.count) new quests. They are saved on this device and will retry online later."
+            if generated.count < 3 {
+                aiGenerationMessage = "Created \(generated.count) verified AI quest\(generated.count == 1 ? "" : "s"). More alternatives were not available nearby."
+            } else {
+                aiGenerationMessage = publishedCount == generated.count
+                    ? "Created 3 new community quests. Choose one to start."
+                    : "Created 3 new quests. They are saved on this device and will retry online later."
+            }
         } catch {
             guard !Task.isCancelled, questGenerationRequestID == requestID else {
                 return

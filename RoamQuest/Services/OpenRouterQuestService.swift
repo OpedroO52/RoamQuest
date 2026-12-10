@@ -55,8 +55,10 @@ enum OpenRouterQuestService {
         at coordinate: CLLocationCoordinate2D,
         locationName: String,
         cityName: String,
+        locationContext: String,
         category: QuestCategory,
-        generationNumber: Int
+        generationNumber: Int,
+        onQuestAccepted: @escaping @MainActor (Quest) -> Void
     ) async throws -> [Quest] {
         let apiKey = configuredAPIKey
         guard !apiKey.isEmpty else {
@@ -78,6 +80,7 @@ enum OpenRouterQuestService {
                 at: coordinate,
                 locationName: locationName,
                 cityName: cityName,
+                locationContext: locationContext,
                 category: category,
                 variation: variation,
                 excluding: quests
@@ -91,11 +94,12 @@ enum OpenRouterQuestService {
             }
 
             quests.append(quest)
+            onQuestAccepted(quest)
         }
 
-        guard quests.count == 3 else {
+        guard !quests.isEmpty else {
             throw GenerationError.serviceFailure(
-                "The AI returned quests, but fewer than three could be verified in Apple Maps. Please try again."
+                "The AI could not find a nearby quest that Apple Maps could verify. Try another location."
             )
         }
 
@@ -107,6 +111,7 @@ enum OpenRouterQuestService {
         at coordinate: CLLocationCoordinate2D,
         locationName: String,
         cityName: String,
+        locationContext: String,
         category: QuestCategory,
         variation: Int,
         excluding existingQuests: [Quest]
@@ -122,10 +127,14 @@ enum OpenRouterQuestService {
         let prompt = """
         Create exactly one compact walking quest as JSON.
 
-        Near: \(locationName), \(cityName) (\(coordinate.latitude), \(coordinate.longitude))
+        Starting location label: \(locationName)
+        Geographic context from Apple Maps: \(locationContext)
+        City / municipality: \(cityName)
+        Authoritative start coordinate: \(coordinate.latitude), \(coordinate.longitude)
+        The coordinate is authoritative. Do not select a different place with the same or a similar name in another town, region, or country.
         Theme: \(category == .all ? "varied" : category.rawValue); variation \(variation). Use a different title and landmarks from common tourist routes.
         \(exclusionInstruction)
-        Use exactly \(checkpointCount) real, publicly accessible checkpoints. The first must be within 2 km of the starting coordinate and every next checkpoint must be an easy walk from the previous one. Use precise, searchable place names only. For every step provide the real latitude and longitude of that named place. If the theme asks for a museum, the place itself must be a museum, never a city centre, district or generic pin.
+        Use exactly \(checkpointCount) real, publicly accessible checkpoints. The first must be within 2 km of the authoritative starting coordinate and every next checkpoint must be an easy walk from the previous one. Use precise, searchable place names only. For every step provide the real latitude and longitude of that named place. If the theme asks for a museum, the place itself must be a museum, never a city centre, district or generic pin.
 
         Return exactly this JSON object, with no markdown:
         {"quest":{"title":"string","tagline":"string","summary":"string","difficulty":"Easy","estimatedMinutes":40,"distanceMeters":900,"rewardXP":200,"badgeReward":"string","steps":[{"title":"string","locationName":"precise real place","latitude":38.0,"longitude":-9.0,"clueDescription":"short clue","category":"precise place type","estimatedVisitTime":"10 mins"}]}}
@@ -333,7 +342,9 @@ enum OpenRouterQuestService {
             title: generated.title.trimmedForAI(to: 45),
             tagline: generated.tagline.trimmedForAI(to: 80),
             summary: generated.summary.trimmedForAI(to: 220),
-            category: requestedCategory == .all ? .secret : requestedCategory,
+            category: requestedCategory == .all
+                ? inferredCategory(for: generated, checkpoints: steps)
+                : requestedCategory,
             difficulty: QuestDifficulty(rawValue: generated.difficulty) ?? .moderate,
             estimatedMinutes: min(max(generated.estimatedMinutes, 20), 180),
             distanceMeters: min(max(Int(verifiedDistance), 300), 8_000),
@@ -344,6 +355,44 @@ enum OpenRouterQuestService {
             isRecommended: true,
             isAIGenerated: true
         )
+    }
+
+    /// Chooses the quest icon/category from its subject. For an unspecified theme,
+    /// the category represented by most checkpoints wins.
+    private static func inferredCategory(
+        for generated: GeneratedQuest,
+        checkpoints: [QuestStep]
+    ) -> QuestCategory {
+        let keywords: [(QuestCategory, [String])] = [
+            (.food, ["food", "restaurant", "cafe", "café", "bakery", "market", "tavern", "wine", "bar"]),
+            (.scenic, ["view", "viewpoint", "miradouro", "park", "garden", "beach", "river", "nature", "trail"]),
+            (.culture, ["museum", "museu", "gallery", "galeria", "art", "theatre", "theater", "library", "livraria", "music", "fado"]),
+            (.historic, ["historic", "history", "church", "cathedral", "castle", "fort", "palace", "monument", "ruins", "heritage"])
+        ]
+
+        var scores = Dictionary(uniqueKeysWithValues: keywords.map { ($0.0, 0) })
+        let checkpointText = checkpoints.map {
+            "\($0.category) \($0.title) \($0.locationName)"
+        }
+
+        for text in checkpointText {
+            let normalized = text.folding(options: [.caseInsensitive, .diacriticInsensitive], locale: .current)
+            for (category, terms) in keywords {
+                scores[category, default: 0] += terms.filter { normalized.contains($0) }.count
+            }
+        }
+
+        // Use the quest's own title and summary only to settle a tie between its checkpoints.
+        let questText = "\(generated.title) \(generated.tagline) \(generated.summary)"
+            .folding(options: [.caseInsensitive, .diacriticInsensitive], locale: .current)
+        for (category, terms) in keywords {
+            scores[category, default: 0] += terms.filter { questText.contains($0) }.count
+        }
+
+        let ranked = [QuestCategory.food, .scenic, .culture, .historic]
+        return ranked.max { lhs, rhs in
+            scores[lhs, default: 0] < scores[rhs, default: 0]
+        }.flatMap { scores[$0, default: 0] > 0 ? $0 : nil } ?? .secret
     }
 
     private static func verifiedCheckpointDescription(
