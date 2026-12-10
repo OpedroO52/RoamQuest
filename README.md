@@ -1,80 +1,76 @@
 # RoamQuest
 
-RoamQuest is a native iOS city-exploration app built with SwiftUI. It creates short, AI-powered walking quests around a selected location, validates checkpoints with Apple Maps, and turns exploration into a progression experience with XP, optional challenges, saved quests, and community features.
+RoamQuest is a native iOS city-exploration app built with SwiftUI. It turns nearby real places into short walking quests, combining AI generation, Apple Maps validation, location-aware check-ins, progression and optional community features.
 
-## Features
+## Main features
 
-- AI quest generation through OpenRouter: creates three quest choices at a time, each with 2–5 checkpoints.
-- Apple Maps validation: checkpoints must match real places and have practical walking routes.
-- MapKit routes, place search, live location, and location-validated check-ins.
-- Saved quests, active-quest progress, XP, achievements, history, and local persistence.
-- Optional checkpoint challenges: photo evidence, observation, and quiz bonuses.
-- Guest mode and Firebase email/password accounts.
-- Account-scoped local progress: guest data and each signed-in account keep separate progress on the device.
-- Firebase community catalogue for generated quests, ratings, issue reports, leaderboard, and shared photo evidence.
-- Onboarding flow explaining the core experience before the first session.
+- **AI walking quests** — Generates a quest near the selected location through OpenRouter. A usable quest appears as soon as it is verified, while the app continues looking for up to three distinct options.
+- **Real, relevant checkpoints** — Each quest has 2–5 checkpoints. The AI returns coordinates, Apple Maps resolves the named place, and the app rejects places that do not match the requested location.
+- **Location-aware generation** — Uses the selected place, Apple Maps geographic context, municipality and coordinates. This prevents ambiguous locations from being confused with similarly named places elsewhere.
+- **Walking validation** — Keeps checkpoint legs within short, practical distances. If Apple Maps can calculate a route, the app rejects excessive detours; temporary Maps-direction failures do not discard an otherwise verified quest.
+- **Map and progress** — MapKit routes, live distance, location check-ins, active quests, saved quests, XP, levels, achievements and quest history.
+- **Checkpoint bonuses** — Signed-in users can complete optional photo, observation and quiz challenges for extra XP.
+- **Accounts and guest mode** — Guest progress stays locally on the device. Firebase email/password accounts unlock online features and keep separate local progress per account on the same device.
+- **Community features** — Firebase-backed quest catalogue, ratings, issue reports, leaderboard and shared photo evidence for signed-in users.
+- **Onboarding** — An in-app onboarding flow introduces the app and its main features on first launch.
 
 ## Technologies
 
 - Swift and SwiftUI
 - MapKit and Core Location
-- Firebase Authentication, Cloud Firestore, Cloud Storage, and App Check
-- OpenRouter API for quest generation
+- Firebase Authentication, Cloud Firestore, Cloud Storage and App Check
+- OpenRouter API
 - OnboardingKit
 
 ## Requirements
 
-- Xcode compatible with the project's iOS deployment target (currently iOS 27).
-- An iOS Simulator or iPhone/iPad. Camera capture requires a physical device; photo-library upload also works in the Simulator.
-- A Firebase project configured with this app's `GoogleService-Info.plist`.
+- Xcode compatible with the project's deployment target (currently iOS 27).
+- An iOS Simulator or an iPhone/iPad. Camera capture needs a physical device; choosing a photo from the library can be demonstrated in the Simulator.
+- A Firebase project configured for the iOS bundle identifier in `GoogleService-Info.plist`.
 - An OpenRouter API key for AI quest generation.
 
-## Run the project
+## Install and run
 
-1. Open `RoamQuest.xcodeproj` in Xcode.
-2. Wait for the Swift Package dependencies to resolve.
-3. Ensure `GoogleService-Info.plist` is included in the `RoamQuest` target.
-4. Select an iOS Simulator or a connected device and run the `RoamQuest` scheme.
-5. Accept location permission, or choose a demonstration destination using the location selector.
-6. On first launch, complete onboarding and either continue as a guest or create/sign in to an account.
+1. Clone or download this repository.
+2. Open `RoamQuest.xcodeproj` in Xcode.
+3. Wait for Swift Package Manager to resolve the packages.
+4. Confirm that `GoogleService-Info.plist` is included in the **RoamQuest** app target.
+5. Select an iOS Simulator or connected device, choose the **RoamQuest** scheme and press Run.
+6. Allow location access, or select a demonstration location using the location selector in the Quests screen.
+7. Complete onboarding, then continue as a guest or create/sign in to an account.
 
 ## OpenRouter setup
 
-The OpenRouter key is never included in this repository.
+The OpenRouter key is intentionally not committed to the repository.
 
 1. Run the app and tap the sparkle button in the quest search bar.
-2. When prompted, paste an OpenRouter API key in the in-app setup screen.
-3. The key is stored locally on that device through `UserDefaults` for this academic prototype.
+2. When the setup screen appears, paste an OpenRouter API key.
+3. The app stores it locally in `UserDefaults` for this academic prototype.
 
-Alternatively, add `OPENROUTER_API_KEY` as an environment variable in the Xcode Run scheme.
+Alternatively, in Xcode choose **Product → Scheme → Edit Scheme → Run → Arguments**, add the environment variable `OPENROUTER_API_KEY`, and set its value to the API key.
 
 ## Firebase setup
 
-The Firebase project must have the following services enabled:
+Use the Firebase project associated with the included `GoogleService-Info.plist`.
 
-- **Authentication**: Email/Password and Anonymous sign-in.
-- **Cloud Firestore**: use the named database `roam-quest`.
-- **Cloud Storage**: required for photo evidence uploads.
-- **App Check**: the Debug provider is configured automatically for Debug builds. Register the debug token printed in the Xcode console when required by Firebase.
+1. In Firebase Console, add/register the iOS app with the same bundle identifier as the Xcode target, then download `GoogleService-Info.plist` into the project if using your own Firebase project.
+2. Go to **Authentication → Sign-in method** and enable **Email/Password**.
+3. Create Cloud Firestore and use the named database `roam-quest` configured for this project.
+4. Enable Cloud Storage for photo-evidence uploads.
+5. Copy the contents of `firebase/firestore.rules` and `firebase/storage.rules` into the respective Firebase Rules editors, then publish the rules. Do not leave either service in test mode.
+6. For Debug builds, the app uses Firebase App Check's Debug provider. Register the debug token printed in the Xcode console in **App Check** when Firebase requests it. Production builds require a production App Check provider.
 
-Firestore and Storage rules are supplied in:
-
-- `firebase/firestore.rules`
-- `firebase/storage.rules`
-
-Deploy these rules through Firebase Console or Firebase CLI before demonstrating online features. Do not leave Firestore or Storage in test mode.
-
-## Demonstration flow
+## Suggested demo flow
 
 1. Open the app and complete onboarding.
-2. Continue as guest and generate three nearby quests.
-3. Save one quest, open it, and start it on the map.
-4. Use the simulator checkpoint demo controls or move through checkpoints with a device location.
-5. Sign in to unlock ratings, reports, leaderboard, and bonus photo/quiz/observation challenges.
-6. Upload a photo from the library, or take one with the camera on a physical device.
+2. Select a location, then generate an AI quest from the sparkle button.
+3. Open the first verified quest, save it and start it on the map.
+4. Use the Simulator location/checkpoint controls or a device's location to demonstrate check-ins and progress.
+5. Sign in to demonstrate ratings, leaderboard, bonus challenges and the shared photo gallery.
+6. On a device, take a photo; in the Simulator, select one from the photo library.
 
 ## Notes
 
-- The app deliberately starts without built-in runtime quests. Quests are generated with AI or loaded from the shared Firebase catalogue.
-- AI output can occasionally fail validation if a free model returns an unknown place or inconsistent coordinates; the app retries generation and only accepts Apple Maps-verified places with practical walking routes.
-- This is an academic project. API keys should not be embedded in source code for a production application.
+- The app has no built-in runtime quests. Quests are generated by AI or loaded from the Firebase community catalogue.
+- Free AI models can occasionally return an unknown place, inconsistent coordinates or an incomplete response. RoamQuest validates location names and coordinates against Apple Maps before displaying a generated quest.
+- This is an academic prototype. A production app should keep the OpenRouter key on a server rather than in a client app or local preferences.
